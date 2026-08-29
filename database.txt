@@ -352,10 +352,8 @@ CREATE TABLE addresses (
     INDEX idx_addresses_default (user_id, is_default)
 );
 
-ALTER TABLE addresses ADD COLUMN default_user_key CHAR(36) 
-    GENERATED ALWAYS AS (IF(is_default = TRUE, user_id, NULL)) STORED;
-
-ALTER TABLE addresses ADD UNIQUE INDEX uk_default_address (default_user_key);
+CREATE UNIQUE INDEX uk_default_address
+ON addresses ((IF(is_default = TRUE, user_id, NULL)));
 
 -- ============================================================
 -- التصنيفات
@@ -526,10 +524,8 @@ CREATE TABLE product_categories (
     INDEX idx_product_categories_category (category_id)
 );
 
-ALTER TABLE product_categories ADD COLUMN primary_key CHAR(36) 
-    GENERATED ALWAYS AS (IF(is_primary = TRUE, CONCAT('primary_', product_id), NULL)) STORED;
-
-ALTER TABLE product_categories ADD UNIQUE INDEX uk_primary_category (primary_key);
+CREATE UNIQUE INDEX uk_primary_category
+ON product_categories ((IF(is_primary = TRUE, product_id, NULL)));
 
 -- ============================================================
 -- صور المنتجات
@@ -548,10 +544,8 @@ CREATE TABLE product_images (
     INDEX idx_images_product (product_id)
 );
 
-ALTER TABLE product_images ADD COLUMN main_product_id CHAR(36) 
-    GENERATED ALWAYS AS (IF(is_main = TRUE, product_id, NULL)) STORED;
-
-ALTER TABLE product_images ADD UNIQUE INDEX uk_one_main_image (main_product_id);
+CREATE UNIQUE INDEX uk_one_main_image
+ON product_images ((IF(is_main = TRUE, product_id, NULL)));
 
 CREATE TABLE product_image_translations (
     id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
@@ -810,10 +804,12 @@ CREATE TABLE cart_items (
     CONSTRAINT chk_cart_quantity_positive CHECK (quantity > 0)
 );
 
-ALTER TABLE cart_items ADD COLUMN combination_key CHAR(36) 
-    GENERATED ALWAYS AS (COALESCE(combination_id, '00000000-0000-0000-0000-000000000000')) STORED;
-
-ALTER TABLE cart_items ADD UNIQUE INDEX uk_cart_product_combination (cart_id, product_id, combination_key);
+CREATE UNIQUE INDEX uk_cart_product_combination
+ON cart_items (
+    cart_id,
+    product_id,
+    (COALESCE(combination_id, '00000000-0000-0000-0000-000000000000'))
+);
 
 DELIMITER //
 
@@ -1029,18 +1025,14 @@ CREATE TABLE order_items (
     INDEX idx_order_items_combination (combination_id)
 );
 
--- منع تكرار المنتج البسيط داخل الطلب
-ALTER TABLE order_items ADD COLUMN simple_product_key CHAR(36) 
-    GENERATED ALWAYS AS (IF(combination_id IS NULL, product_id, NULL)) STORED;
+CREATE UNIQUE INDEX uk_order_variant
+ON order_items (order_id, combination_id);
 
-ALTER TABLE order_items ADD UNIQUE INDEX uk_order_item_unique (
-    order_id, 
-    COALESCE(combination_id, simple_product_key)
+CREATE UNIQUE INDEX uk_order_simple_product
+ON order_items (
+    order_id,
+    (IF(combination_id IS NULL, product_id, NULL))
 );
-
-CREATE UNIQUE INDEX uk_order_simple_product 
-ON order_items (order_id, simple_product_key) 
-WHERE combination_id IS NULL;
 
 DELIMITER //
 
@@ -1131,6 +1123,7 @@ BEFORE UPDATE ON orders
 FOR EACH ROW
 BEGIN
     DECLARE v_valid_transition BOOLEAN DEFAULT FALSE;
+    DECLARE v_error_message VARCHAR(128);
     
     IF OLD.status = 'pending' THEN
         IF NEW.status IN ('confirmed', 'cancelled') THEN
@@ -1175,8 +1168,9 @@ BEGIN
     END IF;
     
     IF v_valid_transition = FALSE THEN
+        SET v_error_message = CONCAT('Invalid status transition: ', OLD.status, ' -> ', NEW.status);
         SIGNAL SQLSTATE '45000' 
-        SET MESSAGE_TEXT = CONCAT('Invalid status transition: ', OLD.status, ' -> ', NEW.status);
+        SET MESSAGE_TEXT = v_error_message;
     END IF;
 END //
 
@@ -1284,6 +1278,7 @@ BEGIN
     DECLARE v_order_user_id CHAR(36);
     DECLARE v_purchased_quantity INT;
     DECLARE v_already_returned INT DEFAULT 0;
+    DECLARE v_error_message VARCHAR(128);
     
     IF NEW.order_item_id != OLD.order_item_id OR 
        NEW.order_id != OLD.order_id OR 
@@ -1322,8 +1317,9 @@ BEGIN
     END IF;
     
     IF v_valid_transition = FALSE THEN
+        SET v_error_message = CONCAT('Invalid return status transition: ', OLD.status, ' -> ', NEW.status);
         SIGNAL SQLSTATE '45000' 
-        SET MESSAGE_TEXT = CONCAT('Invalid return status transition: ', OLD.status, ' -> ', NEW.status);
+        SET MESSAGE_TEXT = v_error_message;
     END IF;
     
     IF NEW.status = 'approved' AND OLD.status != 'approved' THEN
@@ -2984,9 +2980,20 @@ INSERT INTO product_translations (product_id, language_code, name, summary, desc
 SELECT id, 'ar', 'منتج بسيط', 'منتج تجريبي بسيط', 'هذا منتج بسيط للتجربة'
 FROM products WHERE slug = 'simple-product';
 
+SET @smartphone_product_id = (
+    SELECT id FROM products WHERE slug = 'smartphone-pro-max'
+);
+
 INSERT INTO variant_combinations (id, product_id, sku, quantity, reserved, reorder_level, min_order_quantity)
-SELECT UUID(), id, CONCAT('VAR-', SUBSTRING(id, 1, 8)), 50, 0, 10, 1
-FROM products WHERE slug = 'smartphone-pro-max';
+VALUES (
+    UUID(),
+    @smartphone_product_id,
+    CONCAT('VAR-', SUBSTRING(@smartphone_product_id, 1, 8)),
+    50,
+    0,
+    10,
+    1
+);
 
 INSERT INTO pages (id, slug, is_active, show_in_footer, show_in_header, sort_order) VALUES
 (UUID(), 'about', TRUE, TRUE, TRUE, 1),

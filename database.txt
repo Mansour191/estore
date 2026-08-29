@@ -1,0 +1,3142 @@
+-- ============================================================
+-- قاعدة بيانات متجر إلكتروني - النسخة النهائية v9.1
+-- ============================================================
+
+DROP DATABASE IF EXISTS ecommerce_db;
+CREATE DATABASE IF NOT EXISTS ecommerce_db 
+CHARACTER SET utf8mb4 
+COLLATE utf8mb4_unicode_ci;
+
+USE ecommerce_db;
+
+SET sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
+
+-- ============================================================
+-- جداول اللغات
+-- ============================================================
+CREATE TABLE languages (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    code VARCHAR(10) UNIQUE NOT NULL,
+    name VARCHAR(50) NOT NULL,
+    native_name VARCHAR(50) NOT NULL,
+    flag VARCHAR(10) NULL,
+    is_default BOOLEAN DEFAULT FALSE,
+    is_active BOOLEAN DEFAULT TRUE,
+    sort_order INT DEFAULT 0,
+    dir ENUM('ltr', 'rtl') DEFAULT 'rtl',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+ALTER TABLE languages ADD COLUMN default_key CHAR(36) 
+    GENERATED ALWAYS AS (IF(is_default = TRUE, 'default', NULL)) STORED;
+
+ALTER TABLE languages ADD UNIQUE INDEX uk_default_language (default_key);
+
+INSERT INTO languages (id, code, name, native_name, flag, is_default, sort_order, dir) VALUES
+(UUID(), 'ar', 'Arabic', 'العربية', '🇩🇿', TRUE, 1, 'rtl'),
+(UUID(), 'en', 'English', 'English', '🇬🇧', FALSE, 2, 'ltr'),
+(UUID(), 'fr', 'French', 'Français', '🇫🇷', FALSE, 3, 'ltr');
+
+-- ============================================================
+-- تسلسل أرقام الطلبات
+-- ============================================================
+CREATE TABLE order_sequences (
+    prefix VARCHAR(10) NOT NULL,
+    year CHAR(4) NOT NULL,
+    month CHAR(2) NOT NULL,
+    day CHAR(2) NOT NULL,
+    sequence INT NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (prefix, year, month, day)
+);
+
+-- ============================================================
+-- إعدادات المتجر
+-- ============================================================
+CREATE TABLE store_settings (
+    id TINYINT PRIMARY KEY DEFAULT 1,
+    store_phone VARCHAR(20) NULL,
+    store_email VARCHAR(100) NULL,
+    store_address TEXT NULL,
+    store_state VARCHAR(50) NULL,
+    store_city VARCHAR(50) NULL,
+    store_country VARCHAR(50) DEFAULT 'Algeria',
+    store_logo VARCHAR(255) NULL,
+    favicon VARCHAR(255) NULL,
+    header_image VARCHAR(255) NULL,
+    footer_image VARCHAR(255) NULL,
+    primary_color VARCHAR(7) DEFAULT '#4F46E5',
+    secondary_color VARCHAR(7) DEFAULT '#7C3AED',
+    accent_color VARCHAR(7) DEFAULT '#EC4899',
+    font_family VARCHAR(100) DEFAULT 'Tajawal, sans-serif',
+    default_currency_code VARCHAR(10) DEFAULT 'DZD',
+    default_currency_symbol VARCHAR(10) DEFAULT 'دج',
+    currency_position ENUM('left', 'right', 'left_space', 'right_space') DEFAULT 'right',
+    tax_rate DECIMAL(5,2) DEFAULT 0.00,
+    tax_included BOOLEAN DEFAULT FALSE,
+    shipping_taxable BOOLEAN DEFAULT TRUE,
+    timezone VARCHAR(50) DEFAULT 'Africa/Algiers',
+    order_prefix VARCHAR(10) DEFAULT 'ORD-',
+    default_language_code VARCHAR(10) DEFAULT 'ar',
+    is_active BOOLEAN DEFAULT TRUE,
+    auto_confirm_order BOOLEAN DEFAULT FALSE,
+    email_notifications BOOLEAN DEFAULT TRUE,
+    sms_notifications BOOLEAN DEFAULT FALSE,
+    cod_enabled BOOLEAN DEFAULT TRUE,
+    enable_reviews BOOLEAN DEFAULT TRUE,
+    enable_wishlist BOOLEAN DEFAULT TRUE,
+    low_stock_threshold INT DEFAULT 5,
+    maintenance_mode BOOLEAN DEFAULT FALSE,
+    custom_css TEXT NULL,
+    custom_js TEXT NULL,
+    cart_expiry_days INT DEFAULT 7,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT chk_single_store CHECK (id = 1),
+    FOREIGN KEY (default_language_code) REFERENCES languages(code) ON DELETE SET NULL
+);
+
+CREATE TABLE store_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    store_id TINYINT NOT NULL DEFAULT 1,
+    language_code VARCHAR(10) NOT NULL,
+    store_name VARCHAR(200) NOT NULL,
+    store_description TEXT NULL,
+    meta_title VARCHAR(100) NULL,
+    meta_description VARCHAR(255) NULL,
+    maintenance_message TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (store_id) REFERENCES store_settings(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_store_lang (store_id, language_code)
+);
+
+CREATE TABLE store_social_links (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    platform VARCHAR(50) NOT NULL,
+    url VARCHAR(255) NOT NULL,
+    icon VARCHAR(50) NULL,
+    sort_order INT DEFAULT 0,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_store_social_platform (platform)
+);
+
+-- ============================================================
+-- طرق الدفع
+-- ============================================================
+CREATE TABLE payment_methods (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    method_key VARCHAR(50) UNIQUE NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE payment_method_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    payment_method_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    description TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (payment_method_id) REFERENCES payment_methods(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_payment_method_lang (payment_method_id, language_code)
+);
+
+-- ============================================================
+-- المستخدمون والصلاحيات
+-- ============================================================
+CREATE TABLE users (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    phone VARCHAR(20) UNIQUE NULL,
+    language_code VARCHAR(10) DEFAULT 'ar',
+    is_active BOOLEAN DEFAULT TRUE,
+    is_deleted BOOLEAN DEFAULT FALSE,
+    email_verified_at TIMESTAMP NULL,
+    phone_verified_at TIMESTAMP NULL,
+    avatar_url VARCHAR(255) NULL,
+    last_login_at TIMESTAMP NULL,
+    last_ip VARCHAR(45) NULL,
+    login_count INT UNSIGNED DEFAULT 0,
+    failed_login_attempts INT DEFAULT 0,
+    locked_until TIMESTAMP NULL,
+    last_failed_login_at TIMESTAMP NULL,
+    last_activity_at TIMESTAMP NULL,
+    deleted_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE SET NULL,
+    CONSTRAINT chk_email_or_phone CHECK (email IS NOT NULL OR phone IS NOT NULL),
+    INDEX idx_users_email (email),
+    INDEX idx_users_phone (phone),
+    INDEX idx_users_active (is_active),
+    INDEX idx_users_deleted (is_deleted),
+    INDEX idx_users_locked (locked_until)
+);
+
+-- جلسات المستخدمين
+CREATE TABLE user_sessions (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NOT NULL,
+    session_token VARCHAR(255) UNIQUE NOT NULL,
+    ip_address VARCHAR(45) NULL,
+    user_agent TEXT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_sessions_token (session_token),
+    INDEX idx_sessions_expires (expires_at),
+    INDEX idx_sessions_user (user_id)
+);
+
+-- رموز CSRF
+CREATE TABLE csrf_tokens (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NOT NULL,
+    token VARCHAR(100) UNIQUE NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_csrf_token (token),
+    INDEX idx_csrf_expires (expires_at),
+    INDEX idx_csrf_user (user_id)
+);
+
+-- سجل التدقيق
+CREATE TABLE audit_log (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    table_name VARCHAR(100) NOT NULL,
+    record_id CHAR(36) NOT NULL,
+    action ENUM('INSERT', 'UPDATE', 'DELETE', 'LOGIN', 'LOGOUT', 'LOGIN_FAILED') NOT NULL,
+    user_id CHAR(36) NULL,
+    old_values JSON NULL,
+    new_values JSON NULL,
+    ip_address VARCHAR(45) NULL,
+    user_agent TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_audit_record (table_name, record_id),
+    INDEX idx_audit_user (user_id),
+    INDEX idx_audit_created (created_at),
+    INDEX idx_audit_action (action)
+);
+
+-- الأدوار والصلاحيات
+CREATE TABLE roles (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    name VARCHAR(50) UNIQUE NOT NULL,
+    description TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+INSERT INTO roles (id, name, description) VALUES
+(UUID(), 'admin', 'مدير كامل الصلاحيات'),
+(UUID(), 'manager', 'مدير المتجر'),
+(UUID(), 'editor', 'محرر المحتوى'),
+(UUID(), 'customer', 'عميل'),
+(UUID(), 'delivery', 'مندوب توصيل');
+
+CREATE TABLE permissions (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    name VARCHAR(100) UNIQUE NOT NULL,
+    resource VARCHAR(50) NOT NULL,
+    action VARCHAR(50) NOT NULL,
+    description TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+INSERT INTO permissions (id, name, resource, action) VALUES
+(UUID(), 'products.create', 'products', 'create'),
+(UUID(), 'products.update', 'products', 'update'),
+(UUID(), 'products.delete', 'products', 'delete'),
+(UUID(), 'products.view', 'products', 'view'),
+(UUID(), 'orders.create', 'orders', 'create'),
+(UUID(), 'orders.update', 'orders', 'update'),
+(UUID(), 'orders.view', 'orders', 'view'),
+(UUID(), 'orders.delete', 'orders', 'delete'),
+(UUID(), 'coupons.create', 'coupons', 'create'),
+(UUID(), 'coupons.update', 'coupons', 'update'),
+(UUID(), 'coupons.delete', 'coupons', 'delete'),
+(UUID(), 'coupons.view', 'coupons', 'view'),
+(UUID(), 'reports.view', 'reports', 'view'),
+(UUID(), 'users.manage', 'users', 'manage');
+
+CREATE TABLE role_permissions (
+    role_id CHAR(36) NOT NULL,
+    permission_id CHAR(36) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE,
+    FOREIGN KEY (permission_id) REFERENCES permissions(id) ON DELETE CASCADE,
+    PRIMARY KEY (role_id, permission_id)
+);
+
+-- صلاحيات المدير الكامل
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r, permissions p WHERE r.name = 'admin';
+
+-- صلاحيات مدير المتجر
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id 
+FROM roles r, permissions p
+WHERE r.name = 'manager' 
+  AND p.resource IN ('products', 'orders', 'coupons', 'reports')
+  AND p.action IN ('view', 'update', 'create');
+
+-- صلاحيات محرر المحتوى
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id 
+FROM roles r, permissions p
+WHERE r.name = 'editor' 
+  AND p.resource IN ('products', 'categories', 'pages')
+  AND p.action IN ('view', 'update', 'create');
+
+-- صلاحيات العميل
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id 
+FROM roles r, permissions p
+WHERE r.name = 'customer' 
+  AND p.resource IN ('orders', 'products')
+  AND p.action IN ('view', 'create');
+
+-- صلاحيات مندوب التوصيل
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id 
+FROM roles r, permissions p
+WHERE r.name = 'delivery' 
+  AND p.resource IN ('orders', 'shipments')
+  AND p.action IN ('view', 'update');
+
+CREATE TABLE user_roles (
+    user_id CHAR(36) NOT NULL,
+    role_id CHAR(36) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, role_id)
+);
+
+-- ============================================================
+-- العناوين
+-- ============================================================
+CREATE TABLE addresses (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NOT NULL,
+    full_name VARCHAR(100) NOT NULL,
+    phone VARCHAR(20) NOT NULL,
+    state VARCHAR(50) NOT NULL,
+    city VARCHAR(50) NOT NULL,
+    address TEXT NOT NULL,
+    landmark VARCHAR(100) NULL,
+    postal_code VARCHAR(20) NULL,
+    is_default BOOLEAN DEFAULT FALSE,
+    address_type ENUM('home', 'work', 'other') DEFAULT 'home',
+    latitude DECIMAL(10,8) NULL,
+    longitude DECIMAL(11,8) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_addresses_user (user_id),
+    INDEX idx_addresses_default (user_id, is_default)
+);
+
+ALTER TABLE addresses ADD COLUMN default_user_key CHAR(36) 
+    GENERATED ALWAYS AS (IF(is_default = TRUE, user_id, NULL)) STORED;
+
+ALTER TABLE addresses ADD UNIQUE INDEX uk_default_address (default_user_key);
+
+-- ============================================================
+-- التصنيفات
+-- ============================================================
+CREATE TABLE categories (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    parent_id CHAR(36) NULL,
+    slug VARCHAR(100) UNIQUE NOT NULL,
+    icon VARCHAR(255) NULL,
+    image VARCHAR(255) NULL,
+    banner_image VARCHAR(255) NULL,
+    sort_order INT DEFAULT 0,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (parent_id) REFERENCES categories(id) ON DELETE CASCADE,
+    INDEX idx_categories_parent (parent_id),
+    INDEX idx_categories_active (is_active)
+);
+
+CREATE TABLE category_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    category_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    description TEXT NULL,
+    meta_title VARCHAR(100) NULL,
+    meta_description VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_category_lang (category_id, language_code),
+    INDEX idx_category_translations (category_id, language_code)
+);
+
+-- ============================================================
+-- الماركات
+-- ============================================================
+CREATE TABLE brands (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    slug VARCHAR(100) UNIQUE NOT NULL,
+    logo VARCHAR(255) NULL,
+    website VARCHAR(255) NULL,
+    sort_order INT DEFAULT 0,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_brands_active (is_active)
+);
+
+CREATE TABLE brand_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    brand_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    description TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (brand_id) REFERENCES brands(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_brand_lang (brand_id, language_code),
+    INDEX idx_brand_translations (brand_id, language_code)
+);
+
+-- ============================================================
+-- المنتجات
+-- ============================================================
+CREATE TABLE products (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    brand_id CHAR(36) NULL,
+    slug VARCHAR(200) UNIQUE NOT NULL,
+    sku VARCHAR(50) UNIQUE NULL,
+    price DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+    compare_price DECIMAL(15,2) NULL,
+    cost DECIMAL(15,2) NULL,
+    barcode VARCHAR(50) NULL,
+    weight DECIMAL(10,2) NULL,
+    dimensions JSON NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    is_featured BOOLEAN DEFAULT FALSE,
+    is_on_sale BOOLEAN DEFAULT FALSE,
+    is_new BOOLEAN DEFAULT TRUE,
+    has_variants BOOLEAN DEFAULT FALSE,
+    view_count INT UNSIGNED DEFAULT 0,
+    total_sold INT UNSIGNED DEFAULT 0,
+    rating_avg DECIMAL(3,2) DEFAULT 0.00,
+    rating_count INT UNSIGNED DEFAULT 0,
+    sort_order INT DEFAULT 0,
+    quantity INT NOT NULL DEFAULT 0,
+    reserved INT NOT NULL DEFAULT 0,
+    min_order_quantity INT DEFAULT 1,
+    max_order_quantity INT DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (brand_id) REFERENCES brands(id) ON DELETE SET NULL,
+    CONSTRAINT chk_price_non_negative CHECK (price >= 0),
+    CONSTRAINT chk_compare_price_non_negative CHECK (compare_price IS NULL OR compare_price >= 0),
+    CONSTRAINT chk_cost_non_negative CHECK (cost IS NULL OR cost >= 0),
+    CONSTRAINT chk_rating_avg CHECK (rating_avg >= 0 AND rating_avg <= 5),
+    CONSTRAINT chk_product_quantity CHECK (quantity >= 0),
+    CONSTRAINT chk_product_reserved CHECK (reserved >= 0),
+    CONSTRAINT chk_min_order_quantity CHECK (min_order_quantity >= 1),
+    CONSTRAINT chk_max_order_quantity CHECK (max_order_quantity IS NULL OR max_order_quantity >= min_order_quantity),
+    INDEX idx_products_brand (brand_id),
+    INDEX idx_products_price (price),
+    INDEX idx_products_active (is_active),
+    INDEX idx_products_featured (is_featured),
+    INDEX idx_products_created (created_at),
+    INDEX idx_products_sort (sort_order),
+    INDEX idx_products_active_featured (is_active, is_featured)
+);
+
+CREATE TABLE product_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    product_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    summary VARCHAR(500) NULL,
+    description LONGTEXT NULL,
+    meta_title VARCHAR(100) NULL,
+    meta_description VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_product_lang (product_id, language_code),
+    INDEX idx_product_translations (product_id, language_code),
+    INDEX idx_product_translations_name (name(50)),
+    FULLTEXT INDEX ft_product_translations_search (name, description, summary)
+);
+
+CREATE TABLE product_attributes (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    product_id CHAR(36) NOT NULL,
+    attribute_key VARCHAR(50) NOT NULL,
+    attribute_value VARCHAR(255) NOT NULL,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    UNIQUE KEY uk_product_attribute_key (product_id, attribute_key),
+    INDEX idx_attributes_product (product_id),
+    INDEX idx_attributes_key (attribute_key)
+);
+
+CREATE TABLE product_attribute_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    attribute_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    value VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (attribute_id) REFERENCES product_attributes(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_attribute_lang (attribute_id, language_code)
+);
+
+CREATE TABLE product_categories (
+    product_id CHAR(36) NOT NULL,
+    category_id CHAR(36) NOT NULL,
+    is_primary BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
+    PRIMARY KEY (product_id, category_id),
+    INDEX idx_product_categories_product (product_id),
+    INDEX idx_product_categories_category (category_id)
+);
+
+ALTER TABLE product_categories ADD COLUMN primary_key CHAR(36) 
+    GENERATED ALWAYS AS (IF(is_primary = TRUE, CONCAT('primary_', product_id), NULL)) STORED;
+
+ALTER TABLE product_categories ADD UNIQUE INDEX uk_primary_category (primary_key);
+
+-- ============================================================
+-- صور المنتجات
+-- ============================================================
+CREATE TABLE product_images (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    product_id CHAR(36) NOT NULL,
+    url VARCHAR(255) NOT NULL,
+    is_main BOOLEAN DEFAULT FALSE,
+    sort_order INT DEFAULT 0,
+    file_size INT NULL,
+    mime_type VARCHAR(50) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    INDEX idx_images_product (product_id)
+);
+
+ALTER TABLE product_images ADD COLUMN main_product_id CHAR(36) 
+    GENERATED ALWAYS AS (IF(is_main = TRUE, product_id, NULL)) STORED;
+
+ALTER TABLE product_images ADD UNIQUE INDEX uk_one_main_image (main_product_id);
+
+CREATE TABLE product_image_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    image_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    alt_text VARCHAR(200) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (image_id) REFERENCES product_images(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_image_lang (image_id, language_code),
+    INDEX idx_image_translations (image_id, language_code)
+);
+
+-- ============================================================
+-- متغيرات المنتج
+-- ============================================================
+CREATE TABLE product_variants (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    product_id CHAR(36) NOT NULL,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    INDEX idx_variants_product (product_id)
+);
+
+CREATE TABLE variant_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    variant_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(50) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (variant_id) REFERENCES product_variants(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_variant_lang (variant_id, language_code)
+);
+
+CREATE TABLE variant_options (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    variant_id CHAR(36) NOT NULL,
+    value VARCHAR(100) NOT NULL,
+    image VARCHAR(255) NULL,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (variant_id) REFERENCES product_variants(id) ON DELETE CASCADE,
+    UNIQUE KEY uk_option_variant_value (variant_id, value),
+    INDEX idx_options_variant (variant_id)
+);
+
+CREATE TABLE variant_option_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    option_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    value VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (option_id) REFERENCES variant_options(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_option_lang (option_id, language_code),
+    INDEX idx_option_translations (option_id, language_code)
+);
+
+-- ============================================================
+-- تركيبات المتغيرات
+-- ============================================================
+CREATE TABLE variant_combinations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    product_id CHAR(36) NOT NULL,
+    sku VARCHAR(50) UNIQUE NOT NULL,
+    price_adjust DECIMAL(15,2) DEFAULT 0.00,
+    quantity INT NOT NULL DEFAULT 0,
+    reserved INT NOT NULL DEFAULT 0,
+    reorder_level INT DEFAULT 5,
+    min_order_quantity INT DEFAULT 1,
+    max_order_quantity INT DEFAULT NULL,
+    image VARCHAR(255) NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_comb_quantity_non_negative CHECK (quantity >= 0),
+    CONSTRAINT chk_comb_reserved_non_negative CHECK (reserved >= 0),
+    CONSTRAINT chk_comb_min_order CHECK (min_order_quantity >= 1),
+    CONSTRAINT chk_comb_max_order CHECK (max_order_quantity IS NULL OR max_order_quantity >= min_order_quantity),
+    INDEX idx_combinations_product (product_id),
+    INDEX idx_combinations_quantity (quantity)
+);
+
+CREATE TABLE combination_options (
+    combination_id CHAR(36) NOT NULL,
+    option_id CHAR(36) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (combination_id) REFERENCES variant_combinations(id) ON DELETE CASCADE,
+    FOREIGN KEY (option_id) REFERENCES variant_options(id) ON DELETE CASCADE,
+    PRIMARY KEY (combination_id, option_id),
+    INDEX idx_combination_options_combination (combination_id),
+    INDEX idx_combination_options_option (option_id)
+);
+
+DELIMITER //
+
+CREATE TRIGGER before_combination_option_insert
+BEFORE INSERT ON combination_options
+FOR EACH ROW
+BEGIN
+    DECLARE v_product_id CHAR(36);
+    DECLARE v_opt_product_id CHAR(36);
+    DECLARE v_variant_id CHAR(36);
+    DECLARE v_dup_count INT;
+    
+    SELECT product_id INTO v_product_id FROM variant_combinations WHERE id = NEW.combination_id;
+    SELECT pv.product_id, vo.variant_id INTO v_opt_product_id, v_variant_id
+    FROM variant_options vo 
+    INNER JOIN product_variants pv ON pv.id = vo.variant_id
+    WHERE vo.id = NEW.option_id;
+    
+    IF v_product_id != v_opt_product_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Option does not belong to the same product';
+    END IF;
+    
+    SELECT COUNT(*) INTO v_dup_count
+    FROM combination_options co
+    INNER JOIN variant_options vo ON vo.id = co.option_id
+    WHERE co.combination_id = NEW.combination_id
+      AND vo.variant_id = v_variant_id;
+    
+    IF v_dup_count > 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot have two options from the same variant';
+    END IF;
+END //
+
+CREATE TRIGGER after_variant_combination_insert
+AFTER INSERT ON variant_combinations
+FOR EACH ROW
+BEGIN
+    UPDATE products SET has_variants = TRUE WHERE id = NEW.product_id;
+END //
+
+CREATE TRIGGER after_variant_combination_delete
+AFTER DELETE ON variant_combinations
+FOR EACH ROW
+BEGIN
+    DECLARE v_count INT;
+    SELECT COUNT(*) INTO v_count FROM variant_combinations WHERE product_id = OLD.product_id;
+    IF v_count = 0 THEN
+        UPDATE products SET has_variants = FALSE WHERE id = OLD.product_id;
+    END IF;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- الكوبونات
+-- ============================================================
+CREATE TABLE coupons (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    code VARCHAR(50) UNIQUE NOT NULL,
+    type ENUM('percentage', 'fixed') NOT NULL,
+    value DECIMAL(10,2) NOT NULL,
+    min_order DECIMAL(15,2) DEFAULT 0.00,
+    max_discount DECIMAL(15,2) NULL,
+    start_date TIMESTAMP NOT NULL,
+    end_date TIMESTAMP NOT NULL,
+    usage_limit INT NULL,
+    used_count INT DEFAULT 0,
+    per_user_limit INT DEFAULT 1,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT chk_coupon_value_positive CHECK (value > 0),
+    CONSTRAINT chk_coupon_min_order CHECK (min_order >= 0),
+    CONSTRAINT chk_coupon_max_discount CHECK (max_discount IS NULL OR max_discount >= 0),
+    CONSTRAINT chk_coupon_usage_limit CHECK (usage_limit IS NULL OR usage_limit > 0),
+    CONSTRAINT chk_coupon_per_user_limit CHECK (per_user_limit > 0),
+    CONSTRAINT chk_coupon_dates CHECK (end_date > start_date),
+    CONSTRAINT chk_coupon_percentage CHECK (type != 'percentage' OR value <= 100),
+    INDEX idx_coupons_active (is_active, start_date, end_date),
+    INDEX idx_coupons_code_active (code, is_active)
+);
+
+CREATE TABLE coupon_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    coupon_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    description TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_coupon_lang (coupon_id, language_code)
+);
+
+CREATE TABLE coupon_products (
+    coupon_id CHAR(36) NOT NULL,
+    product_id CHAR(36) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    PRIMARY KEY (coupon_id, product_id)
+);
+
+CREATE TABLE coupon_categories (
+    coupon_id CHAR(36) NOT NULL,
+    category_id CHAR(36) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
+    PRIMARY KEY (coupon_id, category_id)
+);
+
+CREATE TABLE coupon_brands (
+    coupon_id CHAR(36) NOT NULL,
+    brand_id CHAR(36) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE CASCADE,
+    FOREIGN KEY (brand_id) REFERENCES brands(id) ON DELETE CASCADE,
+    PRIMARY KEY (coupon_id, brand_id)
+);
+
+-- ============================================================
+-- سلة التسوق
+-- ============================================================
+CREATE TABLE carts (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NULL,
+    session_id VARCHAR(100) NULL,
+    expires_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE KEY uk_user_cart (user_id),
+    UNIQUE KEY uk_session_cart (session_id),
+    INDEX idx_carts_user (user_id),
+    INDEX idx_carts_session (session_id),
+    INDEX idx_carts_expires (expires_at)
+);
+
+CREATE TABLE cart_items (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    cart_id CHAR(36) NOT NULL,
+    product_id CHAR(36) NOT NULL,
+    combination_id CHAR(36) NULL,
+    quantity INT NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (combination_id) REFERENCES variant_combinations(id) ON DELETE SET NULL,
+    INDEX idx_cart_items_cart (cart_id),
+    INDEX idx_cart_items_product (product_id),
+    INDEX idx_cart_items_combination (combination_id),
+    CONSTRAINT chk_cart_quantity_positive CHECK (quantity > 0)
+);
+
+ALTER TABLE cart_items ADD COLUMN combination_key CHAR(36) 
+    GENERATED ALWAYS AS (COALESCE(combination_id, '00000000-0000-0000-0000-000000000000')) STORED;
+
+ALTER TABLE cart_items ADD UNIQUE INDEX uk_cart_product_combination (cart_id, product_id, combination_key);
+
+DELIMITER //
+
+CREATE TRIGGER before_cart_item_insert
+BEFORE INSERT ON cart_items
+FOR EACH ROW
+BEGIN
+    DECLARE v_product_id CHAR(36);
+    DECLARE v_is_active BOOLEAN;
+    DECLARE v_min_qty INT;
+    DECLARE v_max_qty INT;
+    
+    SELECT is_active, min_order_quantity, max_order_quantity 
+    INTO v_is_active, v_min_qty, v_max_qty 
+    FROM products WHERE id = NEW.product_id;
+    
+    IF v_is_active = FALSE THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Product is not active';
+    END IF;
+    
+    IF NEW.quantity < v_min_qty THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity below minimum order quantity';
+    END IF;
+    
+    IF v_max_qty IS NOT NULL AND NEW.quantity > v_max_qty THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity exceeds maximum order quantity';
+    END IF;
+    
+    IF NEW.combination_id IS NOT NULL THEN
+        SELECT product_id, is_active, min_order_quantity, max_order_quantity 
+        INTO v_product_id, v_is_active, v_min_qty, v_max_qty
+        FROM variant_combinations WHERE id = NEW.combination_id;
+        
+        IF v_product_id != NEW.product_id THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination does not belong to the product';
+        END IF;
+        IF v_is_active = FALSE THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination is not active';
+        END IF;
+        IF NEW.quantity < v_min_qty THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity below minimum order quantity for combination';
+        END IF;
+        IF v_max_qty IS NOT NULL AND NEW.quantity > v_max_qty THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity exceeds maximum order quantity for combination';
+        END IF;
+    END IF;
+END //
+
+CREATE TRIGGER before_cart_item_update
+BEFORE UPDATE ON cart_items
+FOR EACH ROW
+BEGIN
+    DECLARE v_product_id CHAR(36);
+    DECLARE v_is_active BOOLEAN;
+    DECLARE v_min_qty INT;
+    DECLARE v_max_qty INT;
+    
+    SELECT is_active, min_order_quantity, max_order_quantity 
+    INTO v_is_active, v_min_qty, v_max_qty 
+    FROM products WHERE id = NEW.product_id;
+    
+    IF v_is_active = FALSE THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Product is not active';
+    END IF;
+    
+    IF NEW.quantity < v_min_qty THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity below minimum order quantity';
+    END IF;
+    
+    IF v_max_qty IS NOT NULL AND NEW.quantity > v_max_qty THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity exceeds maximum order quantity';
+    END IF;
+    
+    IF NEW.combination_id IS NOT NULL THEN
+        SELECT product_id, is_active, min_order_quantity, max_order_quantity 
+        INTO v_product_id, v_is_active, v_min_qty, v_max_qty
+        FROM variant_combinations WHERE id = NEW.combination_id;
+        
+        IF v_product_id != NEW.product_id THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination does not belong to the product';
+        END IF;
+        IF v_is_active = FALSE THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination is not active';
+        END IF;
+        IF NEW.quantity < v_min_qty THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity below minimum order quantity for combination';
+        END IF;
+        IF v_max_qty IS NOT NULL AND NEW.quantity > v_max_qty THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Quantity exceeds maximum order quantity for combination';
+        END IF;
+    END IF;
+END //
+
+CREATE TRIGGER after_cart_item_insert
+AFTER INSERT ON cart_items
+FOR EACH ROW
+BEGIN
+    UPDATE carts 
+    SET expires_at = DATE_ADD(NOW(), INTERVAL (SELECT cart_expiry_days FROM store_settings WHERE id = 1) DAY)
+    WHERE id = NEW.cart_id;
+END //
+
+CREATE TRIGGER after_cart_item_delete
+AFTER DELETE ON cart_items
+FOR EACH ROW
+BEGIN
+    UPDATE carts 
+    SET expires_at = DATE_ADD(NOW(), INTERVAL (SELECT cart_expiry_days FROM store_settings WHERE id = 1) DAY)
+    WHERE id = OLD.cart_id;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- الطلبات
+-- ============================================================
+CREATE TABLE orders (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NULL,
+    order_number VARCHAR(30) UNIQUE NOT NULL,
+    language_code VARCHAR(10) DEFAULT 'ar',
+    coupon_id CHAR(36) NULL,
+    currency_code VARCHAR(10) NOT NULL DEFAULT 'DZD',
+    currency_symbol VARCHAR(10) NOT NULL DEFAULT 'دج',
+    tax_rate_applied DECIMAL(5,2) DEFAULT 0.00,
+    shipping_full_name VARCHAR(100) NOT NULL,
+    shipping_phone VARCHAR(20) NOT NULL,
+    shipping_state VARCHAR(50) NOT NULL,
+    shipping_city VARCHAR(50) NOT NULL,
+    shipping_address TEXT NOT NULL,
+    shipping_postal_code VARCHAR(20) NULL,
+    subtotal DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+    shipping_cost DECIMAL(15,2) DEFAULT 0.00,
+    tax DECIMAL(15,2) DEFAULT 0.00,
+    discount DECIMAL(15,2) DEFAULT 0.00,
+    grand_total DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+    status ENUM('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'returned') DEFAULT 'pending',
+    customer_name VARCHAR(100) NOT NULL,
+    customer_phone VARCHAR(20) NOT NULL,
+    customer_email VARCHAR(100) NULL,
+    order_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    confirmed_at TIMESTAMP NULL,
+    processing_at TIMESTAMP NULL,
+    shipped_at TIMESTAMP NULL,
+    delivered_at TIMESTAMP NULL,
+    cancelled_at TIMESTAMP NULL,
+    returned_at TIMESTAMP NULL,
+    notes TEXT NULL,
+    admin_notes TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE SET NULL,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE SET NULL,
+    CONSTRAINT chk_grand_total CHECK (grand_total = subtotal + shipping_cost + tax - discount),
+    CONSTRAINT chk_order_subtotal CHECK (subtotal >= 0),
+    CONSTRAINT chk_order_shipping_cost CHECK (shipping_cost >= 0),
+    CONSTRAINT chk_order_tax CHECK (tax >= 0),
+    CONSTRAINT chk_order_discount CHECK (discount >= 0),
+    CONSTRAINT chk_order_grand_total CHECK (grand_total >= 0),
+    INDEX idx_orders_user (user_id),
+    INDEX idx_orders_status (status),
+    INDEX idx_orders_date (order_date),
+    INDEX idx_orders_phone (customer_phone),
+    INDEX idx_orders_status_date (status, order_date),
+    INDEX idx_orders_customer_name (customer_name(50))
+);
+
+-- ============================================================
+-- سجل استخدام الكوبونات
+-- ============================================================
+CREATE TABLE coupon_usages (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    coupon_id CHAR(36) NOT NULL,
+    user_id CHAR(36) NULL,
+    order_id CHAR(36) NOT NULL,
+    discount_amount DECIMAL(15,2) NOT NULL,
+    used_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE RESTRICT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    CONSTRAINT chk_discount_amount CHECK (discount_amount >= 0),
+    INDEX idx_coupon_usages_coupon (coupon_id),
+    INDEX idx_coupon_usages_user (user_id)
+);
+
+-- ============================================================
+-- عناصر الطلب
+-- ============================================================
+CREATE TABLE order_items (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    order_id CHAR(36) NOT NULL,
+    product_id CHAR(36) NOT NULL,
+    combination_id CHAR(36) NULL,
+    product_name VARCHAR(200) NOT NULL,
+    sku VARCHAR(50) NULL,
+    price DECIMAL(15,2) NOT NULL,
+    quantity INT NOT NULL,
+    total DECIMAL(15,2) NOT NULL,
+    variant_details JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+    FOREIGN KEY (combination_id) REFERENCES variant_combinations(id) ON DELETE SET NULL,
+    CONSTRAINT chk_item_total CHECK (total = price * quantity),
+    CONSTRAINT chk_item_quantity_positive CHECK (quantity > 0),
+    CONSTRAINT chk_item_price_non_negative CHECK (price >= 0),
+    CONSTRAINT chk_item_total_non_negative CHECK (total >= 0),
+    INDEX idx_order_items_order (order_id),
+    INDEX idx_order_items_product (product_id),
+    INDEX idx_order_items_combination (combination_id)
+);
+
+-- منع تكرار المنتج البسيط داخل الطلب
+ALTER TABLE order_items ADD COLUMN simple_product_key CHAR(36) 
+    GENERATED ALWAYS AS (IF(combination_id IS NULL, product_id, NULL)) STORED;
+
+ALTER TABLE order_items ADD UNIQUE INDEX uk_order_item_unique (
+    order_id, 
+    COALESCE(combination_id, simple_product_key)
+);
+
+CREATE UNIQUE INDEX uk_order_simple_product 
+ON order_items (order_id, simple_product_key) 
+WHERE combination_id IS NULL;
+
+DELIMITER //
+
+CREATE TRIGGER before_order_item_insert
+BEFORE INSERT ON order_items
+FOR EACH ROW
+BEGIN
+    DECLARE v_product_id CHAR(36);
+    DECLARE v_is_active BOOLEAN;
+    
+    SELECT is_active INTO v_is_active FROM products WHERE id = NEW.product_id;
+    IF v_is_active = FALSE THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Product is not active';
+    END IF;
+    
+    IF NEW.combination_id IS NOT NULL THEN
+        SELECT product_id, is_active INTO v_product_id, v_is_active 
+        FROM variant_combinations WHERE id = NEW.combination_id;
+        IF v_product_id != NEW.product_id THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination does not belong to the product';
+        END IF;
+        IF v_is_active = FALSE THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination is not active';
+        END IF;
+    END IF;
+END //
+
+CREATE TRIGGER before_order_item_update
+BEFORE UPDATE ON order_items
+FOR EACH ROW
+BEGIN
+    DECLARE v_product_id CHAR(36);
+    DECLARE v_is_active BOOLEAN;
+    
+    SELECT is_active INTO v_is_active FROM products WHERE id = NEW.product_id;
+    IF v_is_active = FALSE THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Product is not active';
+    END IF;
+    
+    IF NEW.combination_id IS NOT NULL THEN
+        SELECT product_id, is_active INTO v_product_id, v_is_active 
+        FROM variant_combinations WHERE id = NEW.combination_id;
+        IF v_product_id != NEW.product_id THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination does not belong to the product';
+        END IF;
+        IF v_is_active = FALSE THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Combination is not active';
+        END IF;
+    END IF;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- تاريخ حالة الطلب
+-- ============================================================
+CREATE TABLE order_status_history (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    order_id CHAR(36) NOT NULL,
+    status_from ENUM('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'returned') NULL,
+    status_to ENUM('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'returned') NOT NULL,
+    changed_by CHAR(36) NULL,
+    notes TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (changed_by) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_order_status_history_order (order_id),
+    INDEX idx_order_status_history_created (created_at)
+);
+
+DELIMITER //
+
+CREATE TRIGGER after_order_status_update
+AFTER UPDATE ON orders
+FOR EACH ROW
+BEGIN
+    IF OLD.status != NEW.status THEN
+        INSERT INTO order_status_history (order_id, status_from, status_to, changed_by)
+        VALUES (NEW.id, OLD.status, NEW.status, @order_changed_by);
+        
+        CALL update_store_stats();
+    END IF;
+END //
+
+-- آلة حالات الطلب الصارمة
+CREATE TRIGGER before_order_status_update
+BEFORE UPDATE ON orders
+FOR EACH ROW
+BEGIN
+    DECLARE v_valid_transition BOOLEAN DEFAULT FALSE;
+    
+    IF OLD.status = 'pending' THEN
+        IF NEW.status IN ('confirmed', 'cancelled') THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'confirmed' THEN
+        IF NEW.status IN ('processing', 'cancelled') THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'processing' THEN
+        IF NEW.status IN ('shipped', 'cancelled') THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'shipped' THEN
+        IF NEW.status IN ('delivered', 'cancelled') THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'delivered' THEN
+        IF NEW.status IN ('returned') THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'cancelled' THEN
+        IF NEW.status = 'cancelled' THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'returned' THEN
+        IF NEW.status = 'returned' THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF v_valid_transition = FALSE THEN
+        SIGNAL SQLSTATE '45000' 
+        SET MESSAGE_TEXT = CONCAT('Invalid status transition: ', OLD.status, ' -> ', NEW.status);
+    END IF;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- طلبات الإرجاع
+-- ============================================================
+CREATE TABLE return_requests (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    order_id CHAR(36) NOT NULL,
+    order_item_id CHAR(36) NOT NULL,
+    user_id CHAR(36) NOT NULL,
+    reason ENUM('defective', 'wrong_item', 'size_issue', 'changed_mind', 'damaged', 'other') NOT NULL,
+    reason_details TEXT NULL,
+    quantity INT NOT NULL,
+    status ENUM('pending', 'approved', 'rejected', 'completed', 'cancelled') DEFAULT 'pending',
+    admin_notes TEXT NULL,
+    approved_at TIMESTAMP NULL,
+    rejected_at TIMESTAMP NULL,
+    completed_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT chk_return_quantity CHECK (quantity > 0),
+    INDEX idx_returns_order (order_id),
+    INDEX idx_returns_user (user_id),
+    INDEX idx_returns_status (status)
+);
+
+CREATE TABLE return_images (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    return_id CHAR(36) NOT NULL,
+    url VARCHAR(255) NOT NULL,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (return_id) REFERENCES return_requests(id) ON DELETE CASCADE,
+    INDEX idx_return_images_return (return_id)
+);
+
+CREATE TABLE return_reason_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    reason_key VARCHAR(50) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_return_reason_lang (reason_key, language_code)
+);
+
+DELIMITER //
+
+CREATE TRIGGER before_return_request_insert
+BEFORE INSERT ON return_requests
+FOR EACH ROW
+BEGIN
+    DECLARE v_order_id CHAR(36);
+    DECLARE v_order_status VARCHAR(20);
+    DECLARE v_order_user_id CHAR(36);
+    DECLARE v_purchased_quantity INT;
+    DECLARE v_already_returned INT DEFAULT 0;
+    
+    SELECT order_id INTO v_order_id FROM order_items WHERE id = NEW.order_item_id;
+    IF v_order_id != NEW.order_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order item does not belong to the order';
+    END IF;
+    
+    SELECT user_id, status INTO v_order_user_id, v_order_status 
+    FROM orders WHERE id = NEW.order_id;
+    
+    IF v_order_user_id != NEW.user_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'User is not the owner of the order';
+    END IF;
+    
+    IF v_order_status != 'delivered' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Only delivered orders can be returned';
+    END IF;
+    
+    SELECT quantity INTO v_purchased_quantity FROM order_items WHERE id = NEW.order_item_id;
+    IF NEW.quantity > v_purchased_quantity THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Return quantity exceeds purchased quantity';
+    END IF;
+    
+    SELECT COALESCE(SUM(quantity), 0) INTO v_already_returned 
+    FROM return_requests 
+    WHERE order_item_id = NEW.order_item_id 
+      AND status IN ('pending', 'approved', 'completed');
+    
+    IF v_already_returned + NEW.quantity > v_purchased_quantity THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Total returns exceed purchased quantity';
+    END IF;
+END //
+
+-- آلة حالات الإرجاع الصارمة
+CREATE TRIGGER before_return_request_update
+BEFORE UPDATE ON return_requests
+FOR EACH ROW
+BEGIN
+    DECLARE v_valid_transition BOOLEAN DEFAULT FALSE;
+    DECLARE v_order_id CHAR(36);
+    DECLARE v_order_status VARCHAR(20);
+    DECLARE v_order_user_id CHAR(36);
+    DECLARE v_purchased_quantity INT;
+    DECLARE v_already_returned INT DEFAULT 0;
+    
+    IF NEW.order_item_id != OLD.order_item_id OR 
+       NEW.order_id != OLD.order_id OR 
+       NEW.user_id != OLD.user_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot change order_item_id, order_id, or user_id';
+    END IF;
+    
+    IF OLD.status = 'pending' THEN
+        IF NEW.status IN ('approved', 'rejected', 'cancelled') THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'approved' THEN
+        IF NEW.status IN ('completed', 'cancelled') THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'rejected' THEN
+        IF NEW.status = 'rejected' THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'completed' THEN
+        IF NEW.status = 'completed' THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF OLD.status = 'cancelled' THEN
+        IF NEW.status = 'cancelled' THEN
+            SET v_valid_transition = TRUE;
+        END IF;
+    END IF;
+    
+    IF v_valid_transition = FALSE THEN
+        SIGNAL SQLSTATE '45000' 
+        SET MESSAGE_TEXT = CONCAT('Invalid return status transition: ', OLD.status, ' -> ', NEW.status);
+    END IF;
+    
+    IF NEW.status = 'approved' AND OLD.status != 'approved' THEN
+        SET NEW.approved_at = NOW();
+    END IF;
+    
+    IF NEW.status = 'rejected' AND OLD.status != 'rejected' THEN
+        SET NEW.rejected_at = NOW();
+    END IF;
+    
+    IF NEW.status = 'completed' AND OLD.status != 'completed' THEN
+        SET NEW.completed_at = NOW();
+    END IF;
+    
+    IF NEW.quantity != OLD.quantity THEN
+        SELECT order_id INTO v_order_id FROM order_items WHERE id = NEW.order_item_id;
+        SELECT user_id, status INTO v_order_user_id, v_order_status 
+        FROM orders WHERE id = v_order_id;
+        
+        IF v_order_user_id != NEW.user_id THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'User is not the owner of the order';
+        END IF;
+        
+        IF v_order_status != 'delivered' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Only delivered orders can be returned';
+        END IF;
+        
+        SELECT quantity INTO v_purchased_quantity FROM order_items WHERE id = NEW.order_item_id;
+        IF NEW.quantity > v_purchased_quantity THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Return quantity exceeds purchased quantity';
+        END IF;
+        
+        SELECT COALESCE(SUM(quantity), 0) INTO v_already_returned 
+        FROM return_requests 
+        WHERE order_item_id = NEW.order_item_id 
+          AND status IN ('pending', 'approved', 'completed')
+          AND id != NEW.id;
+        
+        IF v_already_returned + NEW.quantity > v_purchased_quantity THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Total returns exceed purchased quantity';
+        END IF;
+    END IF;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- المدفوعات
+-- ============================================================
+CREATE TABLE payments (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    order_id CHAR(36) NOT NULL,
+    payment_method_id CHAR(36) NOT NULL,
+    amount DECIMAL(15,2) NOT NULL,
+    status ENUM('pending', 'paid', 'failed', 'refunded', 'cancelled') DEFAULT 'pending',
+    reference VARCHAR(100) NULL,
+    transaction_id VARCHAR(100) NULL,
+    payment_data JSON NULL,
+    paid_at TIMESTAMP NULL,
+    refunded_at TIMESTAMP NULL,
+    notes TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (payment_method_id) REFERENCES payment_methods(id) ON DELETE RESTRICT,
+    UNIQUE KEY uk_payment_reference (reference),
+    UNIQUE KEY uk_payment_transaction (transaction_id),
+    CONSTRAINT chk_payment_amount CHECK (amount >= 0),
+    INDEX idx_payments_order (order_id),
+    INDEX idx_payments_status (status),
+    INDEX idx_payments_reference (reference),
+    INDEX idx_payments_method (payment_method_id),
+    INDEX idx_payments_status_created (status, created_at)
+);
+
+DELIMITER //
+
+CREATE TRIGGER before_payment_insert
+BEFORE INSERT ON payments
+FOR EACH ROW
+BEGIN
+    DECLARE v_order_total DECIMAL(15,2);
+    DECLARE v_paid_amount DECIMAL(15,2);
+    
+    SELECT grand_total INTO v_order_total FROM orders WHERE id = NEW.order_id;
+    
+    SELECT COALESCE(SUM(amount), 0) INTO v_paid_amount 
+    FROM payments 
+    WHERE order_id = NEW.order_id AND status IN ('paid', 'pending');
+    
+    IF v_paid_amount + NEW.amount > v_order_total THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Payment amount exceeds order total';
+    END IF;
+END //
+
+-- حماية المدفوعات من التغييرات غير المسموحة
+CREATE TRIGGER before_payment_update
+BEFORE UPDATE ON payments
+FOR EACH ROW
+BEGIN
+    DECLARE v_order_total DECIMAL(15,2);
+    DECLARE v_paid_amount DECIMAL(15,2);
+    
+    IF NEW.order_id != OLD.order_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot change order_id';
+    END IF;
+    
+    IF NEW.payment_method_id != OLD.payment_method_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot change payment_method_id';
+    END IF;
+    
+    IF OLD.status IN ('paid', 'refunded') AND NEW.status != OLD.status THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot change status of paid or refunded payment';
+    END IF;
+    
+    IF NEW.amount != OLD.amount THEN
+        SELECT grand_total INTO v_order_total FROM orders WHERE id = NEW.order_id;
+        
+        SELECT COALESCE(SUM(amount), 0) INTO v_paid_amount 
+        FROM payments 
+        WHERE order_id = NEW.order_id 
+          AND status IN ('paid', 'pending')
+          AND id != NEW.id;
+        
+        IF v_paid_amount + NEW.amount > v_order_total THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Payment amount exceeds order total';
+        END IF;
+    END IF;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- الشحن
+-- ============================================================
+CREATE TABLE shipping_methods (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    method_key VARCHAR(50) UNIQUE NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+INSERT INTO shipping_methods (id, method_key, is_active) VALUES
+(UUID(), 'standard', TRUE),
+(UUID(), 'express', TRUE);
+
+CREATE TABLE shipping_method_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    shipping_method_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    description TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (shipping_method_id) REFERENCES shipping_methods(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_shipping_method_lang (shipping_method_id, language_code)
+);
+
+CREATE TABLE shipments (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    order_id CHAR(36) NOT NULL UNIQUE,
+    shipping_method_id CHAR(36) NOT NULL,
+    tracking_number VARCHAR(100) NULL,
+    carrier VARCHAR(50) NULL,
+    status ENUM('pending', 'picked', 'in_transit', 'delivered', 'failed', 'returned') DEFAULT 'pending',
+    tracking_url VARCHAR(255) NULL,
+    cost DECIMAL(15,2) DEFAULT 0.00,
+    weight DECIMAL(10,2) NULL,
+    dimensions JSON NULL,
+    shipped_at TIMESTAMP NULL,
+    delivered_at TIMESTAMP NULL,
+    estimated_delivery_date DATE NULL,
+    actual_delivery_date DATE NULL,
+    notes TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (shipping_method_id) REFERENCES shipping_methods(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_shipment_cost CHECK (cost >= 0),
+    INDEX idx_shipments_tracking (tracking_number),
+    INDEX idx_shipments_method (shipping_method_id)
+);
+
+-- ============================================================
+-- مناطق الشحن
+-- ============================================================
+CREATE TABLE shipping_zones (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    state_code VARCHAR(50) UNIQUE NOT NULL,
+    state_name VARCHAR(100) NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_shipping_zones_state (state_code),
+    INDEX idx_shipping_zones_active (is_active)
+);
+
+INSERT INTO shipping_zones (id, state_code, state_name, sort_order) VALUES
+(UUID(), '16', 'الجزائر العاصمة', 1),
+(UUID(), '31', 'وهران', 2),
+(UUID(), '25', 'قسنطينة', 3),
+(UUID(), '06', 'بجاية', 4),
+(UUID(), '23', 'عنابة', 5);
+
+CREATE TABLE shipping_zone_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    zone_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    state_name VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (zone_id) REFERENCES shipping_zones(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_shipping_zone_lang (zone_id, language_code)
+);
+
+-- ============================================================
+-- أسعار الشحن
+-- ============================================================
+CREATE TABLE shipping_rates (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    zone_id CHAR(36) NOT NULL,
+    shipping_method_id CHAR(36) NOT NULL,
+    min_weight DECIMAL(10,2) DEFAULT 0.00,
+    max_weight DECIMAL(10,2) NULL,
+    min_order DECIMAL(15,2) DEFAULT 0.00,
+    max_order DECIMAL(15,2) NULL,
+    base_cost DECIMAL(15,2) NOT NULL,
+    cost_per_kg DECIMAL(10,2) DEFAULT 0.00,
+    free_shipping_threshold DECIMAL(15,2) NULL,
+    delivery_days_min INT NULL,
+    delivery_days_max INT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (zone_id) REFERENCES shipping_zones(id) ON DELETE CASCADE,
+    FOREIGN KEY (shipping_method_id) REFERENCES shipping_methods(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_shipping_rate_min_weight CHECK (min_weight >= 0),
+    CONSTRAINT chk_shipping_rate_max_weight CHECK (max_weight IS NULL OR max_weight > min_weight),
+    CONSTRAINT chk_shipping_rate_min_order CHECK (min_order >= 0),
+    CONSTRAINT chk_shipping_rate_max_order CHECK (max_order IS NULL OR max_order > min_order),
+    CONSTRAINT chk_shipping_rate_base_cost CHECK (base_cost >= 0),
+    CONSTRAINT chk_shipping_rate_cost_per_kg CHECK (cost_per_kg >= 0),
+    CONSTRAINT chk_shipping_rate_days CHECK (
+        (delivery_days_min IS NULL AND delivery_days_max IS NULL) OR
+        (delivery_days_min IS NOT NULL AND delivery_days_max IS NOT NULL AND delivery_days_max >= delivery_days_min)
+    ),
+    INDEX idx_shipping_rates_zone (zone_id),
+    INDEX idx_shipping_rates_active (is_active),
+    INDEX idx_shipping_rates_method (shipping_method_id)
+);
+
+DELIMITER //
+
+CREATE TRIGGER before_shipping_rate_insert
+BEFORE INSERT ON shipping_rates
+FOR EACH ROW
+BEGIN
+    DECLARE v_overlap INT;
+    
+    SELECT COUNT(*) INTO v_overlap
+    FROM shipping_rates
+    WHERE zone_id = NEW.zone_id
+      AND shipping_method_id = NEW.shipping_method_id
+      AND is_active = TRUE
+      AND (
+          (NEW.min_weight BETWEEN min_weight AND IFNULL(max_weight, 999999999))
+          OR (IFNULL(NEW.max_weight, 999999999) BETWEEN min_weight AND IFNULL(max_weight, 999999999))
+          OR (min_weight BETWEEN NEW.min_weight AND IFNULL(NEW.max_weight, 999999999))
+          OR (IFNULL(max_weight, 999999999) BETWEEN NEW.min_weight AND IFNULL(NEW.max_weight, 999999999))
+      );
+    
+    IF v_overlap > 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Shipping rate range overlaps with existing rate';
+    END IF;
+END //
+
+CREATE TRIGGER before_shipping_rate_update
+BEFORE UPDATE ON shipping_rates
+FOR EACH ROW
+BEGIN
+    DECLARE v_overlap INT;
+    
+    IF NEW.min_weight != OLD.min_weight OR IFNULL(NEW.max_weight, 0) != IFNULL(OLD.max_weight, 0) THEN
+        SELECT COUNT(*) INTO v_overlap
+        FROM shipping_rates
+        WHERE zone_id = NEW.zone_id
+          AND shipping_method_id = NEW.shipping_method_id
+          AND id != NEW.id
+          AND is_active = TRUE
+          AND (
+              (NEW.min_weight BETWEEN min_weight AND IFNULL(max_weight, 999999999))
+              OR (IFNULL(NEW.max_weight, 999999999) BETWEEN min_weight AND IFNULL(max_weight, 999999999))
+              OR (min_weight BETWEEN NEW.min_weight AND IFNULL(NEW.max_weight, 999999999))
+              OR (IFNULL(max_weight, 999999999) BETWEEN NEW.min_weight AND IFNULL(NEW.max_weight, 999999999))
+          );
+        
+        IF v_overlap > 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Shipping rate range overlaps with existing rate';
+        END IF;
+    END IF;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- التقييمات
+-- ============================================================
+CREATE TABLE reviews (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NOT NULL,
+    product_id CHAR(36) NOT NULL,
+    order_id CHAR(36) NULL,
+    rating INT NOT NULL,
+    is_verified BOOLEAN DEFAULT FALSE,
+    is_approved BOOLEAN DEFAULT FALSE,
+    helpful_count INT UNSIGNED DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL,
+    CONSTRAINT chk_rating_range CHECK (rating >= 1 AND rating <= 5),
+    UNIQUE KEY uk_user_product_review (user_id, product_id),
+    INDEX idx_reviews_product (product_id),
+    INDEX idx_reviews_user (user_id),
+    INDEX idx_reviews_rating (rating),
+    INDEX idx_reviews_approved (is_approved)
+);
+
+CREATE TABLE review_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    review_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    title VARCHAR(100) NULL,
+    comment TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (review_id) REFERENCES reviews(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_review_lang (review_id, language_code),
+    INDEX idx_review_translations (review_id, language_code)
+);
+
+CREATE TABLE review_images (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    review_id CHAR(36) NOT NULL,
+    url VARCHAR(255) NOT NULL,
+    sort_order INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (review_id) REFERENCES reviews(id) ON DELETE CASCADE,
+    INDEX idx_review_images_review (review_id)
+);
+
+DELIMITER //
+
+CREATE TRIGGER before_review_insert
+BEFORE INSERT ON reviews
+FOR EACH ROW
+BEGIN
+    DECLARE v_order_status VARCHAR(20);
+    DECLARE v_order_user_id CHAR(36);
+    DECLARE v_has_product BOOLEAN;
+    
+    IF NEW.order_id IS NOT NULL THEN
+        SELECT status, user_id INTO v_order_status, v_order_user_id 
+        FROM orders WHERE id = NEW.order_id;
+        
+        IF v_order_user_id != NEW.user_id THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'User is not the owner of the order';
+        END IF;
+        
+        IF v_order_status = 'delivered' THEN
+            SELECT EXISTS(
+                SELECT 1 FROM order_items oi
+                WHERE oi.order_id = NEW.order_id AND oi.product_id = NEW.product_id
+            ) INTO v_has_product;
+            SET NEW.is_verified = v_has_product;
+        ELSE
+            SET NEW.is_verified = FALSE;
+        END IF;
+    ELSE
+        SET NEW.is_verified = FALSE;
+    END IF;
+END //
+
+CREATE TRIGGER after_review_insert
+AFTER INSERT ON reviews
+FOR EACH ROW
+BEGIN
+    IF NEW.is_approved = TRUE THEN
+        CALL recalc_product_rating(NEW.product_id);
+    END IF;
+END //
+
+CREATE TRIGGER before_review_update
+BEFORE UPDATE ON reviews
+FOR EACH ROW
+BEGIN
+    DECLARE v_order_status VARCHAR(20);
+    DECLARE v_order_user_id CHAR(36);
+    DECLARE v_has_product BOOLEAN;
+    
+    IF NEW.order_id != OLD.order_id OR NEW.user_id != OLD.user_id OR NEW.product_id != OLD.product_id THEN
+        IF NEW.order_id IS NOT NULL THEN
+            SELECT status, user_id INTO v_order_status, v_order_user_id 
+            FROM orders WHERE id = NEW.order_id;
+            
+            IF v_order_user_id != NEW.user_id THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'User is not the owner of the order';
+            END IF;
+            
+            IF v_order_status = 'delivered' THEN
+                SELECT EXISTS(
+                    SELECT 1 FROM order_items oi
+                    WHERE oi.order_id = NEW.order_id AND oi.product_id = NEW.product_id
+                ) INTO v_has_product;
+                SET NEW.is_verified = v_has_product;
+            ELSE
+                SET NEW.is_verified = FALSE;
+            END IF;
+        ELSE
+            SET NEW.is_verified = FALSE;
+        END IF;
+    END IF;
+END //
+
+CREATE TRIGGER after_review_update
+AFTER UPDATE ON reviews
+FOR EACH ROW
+BEGIN
+    IF OLD.rating != NEW.rating OR OLD.is_approved != NEW.is_approved THEN
+        CALL recalc_product_rating(NEW.product_id);
+    END IF;
+END //
+
+CREATE TRIGGER after_review_approval_change
+AFTER UPDATE ON reviews
+FOR EACH ROW
+BEGIN
+    IF OLD.is_approved != NEW.is_approved THEN
+        CALL recalc_product_rating(NEW.product_id);
+    END IF;
+END //
+
+CREATE TRIGGER after_review_delete
+AFTER DELETE ON reviews
+FOR EACH ROW
+BEGIN
+    CALL recalc_product_rating(OLD.product_id);
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- قائمة الرغبات
+-- ============================================================
+CREATE TABLE wishlist (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NOT NULL,
+    product_id CHAR(36) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    UNIQUE KEY uk_user_product_wishlist (user_id, product_id),
+    INDEX idx_wishlist_user (user_id)
+);
+
+-- ============================================================
+-- الصفحات الثابتة
+-- ============================================================
+CREATE TABLE pages (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    slug VARCHAR(100) UNIQUE NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    sort_order INT DEFAULT 0,
+    show_in_footer BOOLEAN DEFAULT FALSE,
+    show_in_header BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_pages_active (is_active)
+);
+
+CREATE TABLE page_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    page_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    content LONGTEXT NOT NULL,
+    meta_title VARCHAR(100) NULL,
+    meta_description VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_page_lang (page_id, language_code),
+    INDEX idx_page_translations (page_id, language_code)
+);
+
+-- ============================================================
+-- سجل المخزون
+-- ============================================================
+CREATE TABLE inventory_movements (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    product_id CHAR(36) NOT NULL,
+    combination_id CHAR(36) NULL,
+    quantity_delta INT NOT NULL,
+    quantity_before INT NOT NULL,
+    quantity_after INT NOT NULL,
+    reserved_delta INT NOT NULL DEFAULT 0,
+    reserved_before INT NOT NULL DEFAULT 0,
+    reserved_after INT NOT NULL DEFAULT 0,
+    movement_type ENUM('purchase', 'sale', 'reservation', 'reservation_release', 'return', 'adjustment', 'damage', 'restock') NOT NULL,
+    reference_type VARCHAR(50) NULL,
+    reference_id CHAR(36) NULL,
+    notes TEXT NULL,
+    created_by CHAR(36) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+    FOREIGN KEY (combination_id) REFERENCES variant_combinations(id) ON DELETE SET NULL,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+    CONSTRAINT chk_ledger_quantity CHECK (quantity_after = quantity_before + quantity_delta),
+    CONSTRAINT chk_ledger_reserved CHECK (reserved_after = reserved_before + reserved_delta),
+    INDEX idx_inventory_movements_product (product_id),
+    INDEX idx_inventory_movements_combination (combination_id),
+    INDEX idx_inventory_movements_type (movement_type),
+    INDEX idx_inventory_movements_created (created_at)
+);
+
+-- ============================================================
+-- سجل النشاطات (View)
+-- ============================================================
+CREATE OR REPLACE VIEW activities AS
+SELECT 
+    id,
+    user_id,
+    action,
+    table_name AS resource_type,
+    record_id AS resource_id,
+    JSON_OBJECT('old', old_values, 'new', new_values) AS details,
+    ip_address,
+    user_agent,
+    created_at
+FROM audit_log;
+
+-- ============================================================
+-- الإشعارات
+-- ============================================================
+CREATE TABLE notifications (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    user_id CHAR(36) NOT NULL,
+    type ENUM('order', 'payment', 'shipment', 'promotion', 'system') NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    message TEXT NULL,
+    link VARCHAR(255) NULL,
+    is_read BOOLEAN DEFAULT FALSE,
+    read_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT chk_read_consistency CHECK ((is_read = FALSE AND read_at IS NULL) OR (is_read = TRUE AND read_at IS NOT NULL)),
+    INDEX idx_notifications_user (user_id),
+    INDEX idx_notifications_read (user_id, is_read)
+);
+
+CREATE TABLE notification_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    notification_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    message TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_notification_lang (notification_id, language_code)
+);
+
+-- ============================================================
+-- سجل مشاهدات المنتجات
+-- ============================================================
+CREATE TABLE product_views (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    product_id CHAR(36) NOT NULL,
+    user_id CHAR(36) NULL,
+    session_id VARCHAR(100) NULL,
+    ip_address VARCHAR(45) NULL,
+    viewed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_views_product (product_id),
+    INDEX idx_views_user (user_id),
+    INDEX idx_views_date (viewed_at)
+);
+
+DELIMITER //
+
+CREATE TRIGGER after_product_view_insert
+AFTER INSERT ON product_views
+FOR EACH ROW
+BEGIN
+    UPDATE products SET view_count = view_count + 1 WHERE id = NEW.product_id;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- المشتركين
+-- ============================================================
+CREATE TABLE subscribers (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    email VARCHAR(100) UNIQUE NOT NULL,
+    name VARCHAR(100) NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    subscribed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    unsubscribed_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_subscribers_email (email),
+    INDEX idx_subscribers_active (is_active)
+);
+
+-- ============================================================
+-- الأسئلة الشائعة
+-- ============================================================
+CREATE TABLE faqs (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    sort_order INT DEFAULT 0,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_faqs_active (is_active)
+);
+
+CREATE TABLE faq_translations (
+    id CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+    faq_id CHAR(36) NOT NULL,
+    language_code VARCHAR(10) NOT NULL,
+    question TEXT NOT NULL,
+    answer LONGTEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (faq_id) REFERENCES faqs(id) ON DELETE CASCADE,
+    FOREIGN KEY (language_code) REFERENCES languages(code) ON DELETE RESTRICT,
+    UNIQUE KEY uk_faq_lang (faq_id, language_code)
+);
+
+-- ============================================================
+-- إحصائيات المتجر
+-- ============================================================
+CREATE TABLE store_stats (
+    id TINYINT PRIMARY KEY DEFAULT 1,
+    total_orders INT DEFAULT 0,
+    total_revenue DECIMAL(15,2) DEFAULT 0.00,
+    total_products INT DEFAULT 0,
+    total_customers INT DEFAULT 0,
+    total_views INT DEFAULT 0,
+    pending_orders INT DEFAULT 0,
+    monthly_orders JSON NULL,
+    monthly_revenue JSON NULL,
+    top_products JSON NULL,
+    last_calculated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT chk_single_row CHECK (id = 1)
+);
+
+-- ============================================================
+-- الإجراءات المخزنة
+-- ============================================================
+DELIMITER //
+
+CREATE PROCEDURE generate_order_number(
+    IN p_prefix VARCHAR(10),
+    OUT p_order_number VARCHAR(30)
+)
+BEGIN
+    DECLARE v_year CHAR(4);
+    DECLARE v_month CHAR(2);
+    DECLARE v_day CHAR(2);
+    DECLARE v_seq INT;
+    
+    SET v_year = DATE_FORMAT(NOW(), '%Y');
+    SET v_month = DATE_FORMAT(NOW(), '%m');
+    SET v_day = DATE_FORMAT(NOW(), '%d');
+    
+    INSERT INTO order_sequences (prefix, year, month, day, sequence)
+    VALUES (p_prefix, v_year, v_month, v_day, 1)
+    ON DUPLICATE KEY UPDATE sequence = LAST_INSERT_ID(sequence + 1);
+    
+    SELECT sequence INTO v_seq FROM order_sequences 
+    WHERE prefix = p_prefix AND year = v_year AND month = v_month AND day = v_day;
+    
+    SET p_order_number = CONCAT(p_prefix, v_year, v_month, v_day, LPAD(v_seq, 4, '0'));
+END //
+
+-- التحقق من الكوبون وحجزه مع قفل الصف
+CREATE FUNCTION validate_and_reserve_coupon_safe(
+    p_coupon_code VARCHAR(50),
+    p_user_id CHAR(36),
+    p_subtotal DECIMAL(15,2),
+    p_product_ids JSON
+) RETURNS CHAR(36)
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE v_coupon_id CHAR(36);
+    DECLARE v_min_order DECIMAL(15,2);
+    DECLARE v_per_user_limit INT;
+    DECLARE v_user_usage INT;
+    DECLARE v_usage_limit INT;
+    DECLARE v_used_count INT;
+    DECLARE v_valid BOOLEAN DEFAULT TRUE;
+    
+    SELECT id, min_order, per_user_limit, usage_limit, used_count 
+    INTO v_coupon_id, v_min_order, v_per_user_limit, v_usage_limit, v_used_count
+    FROM coupons 
+    WHERE code = p_coupon_code 
+      AND is_active = TRUE 
+      AND start_date <= NOW() 
+      AND end_date >= NOW()
+    FOR UPDATE;
+    
+    IF v_coupon_id IS NULL THEN
+        RETURN NULL;
+    END IF;
+    
+    IF p_subtotal < v_min_order THEN
+        RETURN NULL;
+    END IF;
+    
+    IF v_usage_limit IS NOT NULL AND v_used_count >= v_usage_limit THEN
+        RETURN NULL;
+    END IF;
+    
+    IF v_per_user_limit > 0 THEN
+        SELECT COUNT(*) INTO v_user_usage
+        FROM coupon_usages
+        WHERE coupon_id = v_coupon_id AND user_id = p_user_id
+        FOR UPDATE;
+        
+        IF v_user_usage >= v_per_user_limit THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    
+    SELECT COUNT(*) INTO v_user_usage
+    FROM coupon_products cp
+    WHERE cp.coupon_id = v_coupon_id
+      AND cp.product_id NOT IN (
+          SELECT product_id FROM JSON_TABLE(
+              p_product_ids,
+              '$[*]' COLUMNS(product_id CHAR(36) PATH '$')
+          ) AS jt
+      );
+    
+    IF v_user_usage > 0 THEN
+        SET v_valid = FALSE;
+    END IF;
+    
+    IF v_valid = TRUE THEN
+        SELECT COUNT(*) INTO v_user_usage
+        FROM coupon_categories cc
+        WHERE cc.coupon_id = v_coupon_id
+          AND NOT EXISTS (
+              SELECT 1 FROM product_categories pc
+              WHERE pc.category_id = cc.category_id
+                AND pc.product_id IN (
+                    SELECT product_id FROM JSON_TABLE(p_product_ids, '$[*]' COLUMNS(product_id CHAR(36) PATH '$')) AS jt
+                )
+          );
+        
+        IF v_user_usage > 0 THEN
+            SET v_valid = FALSE;
+        END IF;
+    END IF;
+    
+    IF v_valid = TRUE THEN
+        SELECT COUNT(*) INTO v_user_usage
+        FROM coupon_brands cb
+        WHERE cb.coupon_id = v_coupon_id
+          AND NOT EXISTS (
+              SELECT 1 FROM products p
+              WHERE p.brand_id = cb.brand_id
+                AND p.id IN (
+                    SELECT product_id FROM JSON_TABLE(p_product_ids, '$[*]' COLUMNS(product_id CHAR(36) PATH '$')) AS jt
+                )
+          );
+        
+        IF v_user_usage > 0 THEN
+            SET v_valid = FALSE;
+        END IF;
+    END IF;
+    
+    IF v_valid = FALSE THEN
+        RETURN NULL;
+    END IF;
+    
+    UPDATE coupons SET used_count = used_count + 1 WHERE id = v_coupon_id;
+    
+    RETURN v_coupon_id;
+END //
+
+CREATE FUNCTION calculate_coupon_discount(
+    p_coupon_id CHAR(36),
+    p_subtotal DECIMAL(15,2)
+) RETURNS DECIMAL(15,2)
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE v_discount DECIMAL(15,2);
+    DECLARE v_type ENUM('percentage', 'fixed');
+    DECLARE v_value DECIMAL(10,2);
+    DECLARE v_max_discount DECIMAL(15,2);
+    
+    SELECT type, value, max_discount INTO v_type, v_value, v_max_discount
+    FROM coupons WHERE id = p_coupon_id;
+    
+    IF v_type = 'percentage' THEN
+        SET v_discount = p_subtotal * v_value / 100;
+        IF v_max_discount IS NOT NULL AND v_discount > v_max_discount THEN
+            SET v_discount = v_max_discount;
+        END IF;
+    ELSE
+        SET v_discount = LEAST(v_value, p_subtotal);
+    END IF;
+    
+    RETURN v_discount;
+END //
+
+CREATE FUNCTION calculate_shipping_cost(
+    p_zone_id CHAR(36),
+    p_shipping_method_id CHAR(36),
+    p_weight DECIMAL(10,2),
+    p_order_total DECIMAL(15,2)
+) RETURNS DECIMAL(15,2)
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE v_cost DECIMAL(15,2);
+    DECLARE v_free_threshold DECIMAL(15,2);
+    DECLARE v_found INT DEFAULT 0;
+    
+    SELECT base_cost + (cost_per_kg * p_weight), free_shipping_threshold, 1
+    INTO v_cost, v_free_threshold, v_found
+    FROM shipping_rates
+    WHERE zone_id = p_zone_id
+      AND shipping_method_id = p_shipping_method_id
+      AND is_active = TRUE
+      AND (p_weight BETWEEN min_weight AND IFNULL(max_weight, 999999999))
+      AND (p_order_total BETWEEN min_order AND IFNULL(max_order, 999999999))
+    ORDER BY min_weight DESC
+    LIMIT 1;
+    
+    IF v_found = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No shipping rate found for this zone and weight';
+    END IF;
+    
+    IF v_free_threshold IS NOT NULL AND p_order_total >= v_free_threshold THEN
+        RETURN 0;
+    END IF;
+    
+    RETURN v_cost;
+END //
+
+CREATE FUNCTION get_zone_id(p_state_code VARCHAR(50)) 
+RETURNS CHAR(36)
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE v_zone_id CHAR(36);
+    SELECT id INTO v_zone_id FROM shipping_zones 
+    WHERE state_code = p_state_code AND is_active = TRUE
+    LIMIT 1;
+    RETURN v_zone_id;
+END //
+
+-- تحديث إحصائيات المتجر
+CREATE PROCEDURE update_store_stats()
+BEGIN
+    UPDATE store_stats 
+    SET 
+        total_orders = (SELECT COUNT(*) FROM orders WHERE status IN ('confirmed', 'processing', 'shipped', 'delivered')),
+        total_revenue = (SELECT COALESCE(SUM(grand_total), 0) FROM orders WHERE status IN ('confirmed', 'processing', 'shipped', 'delivered')),
+        total_products = (SELECT COUNT(*) FROM products WHERE is_active = TRUE),
+        total_customers = (SELECT COUNT(*) FROM users WHERE is_active = TRUE AND is_deleted = FALSE),
+        pending_orders = (SELECT COUNT(*) FROM orders WHERE status = 'pending'),
+        last_calculated_at = NOW()
+    WHERE id = 1;
+END //
+
+-- تسجيل محاولة دخول فاشلة
+CREATE PROCEDURE record_failed_login(
+    IN p_email VARCHAR(100),
+    IN p_ip VARCHAR(45)
+)
+BEGIN
+    DECLARE v_user_id CHAR(36);
+    
+    SELECT id INTO v_user_id FROM users WHERE email = p_email;
+    
+    IF v_user_id IS NOT NULL THEN
+        UPDATE users 
+        SET 
+            failed_login_attempts = failed_login_attempts + 1,
+            last_failed_login_at = NOW(),
+            locked_until = IF(
+                failed_login_attempts + 1 >= 5, 
+                DATE_ADD(NOW(), INTERVAL 15 MINUTE), 
+                NULL
+            )
+        WHERE id = v_user_id;
+        
+        INSERT INTO audit_log (table_name, record_id, action, user_id, ip_address)
+        VALUES ('users', v_user_id, 'LOGIN_FAILED', v_user_id, p_ip);
+    END IF;
+END //
+
+-- تسجيل دخول ناجح
+CREATE PROCEDURE record_successful_login(
+    IN p_user_id CHAR(36),
+    IN p_ip VARCHAR(45)
+)
+BEGIN
+    UPDATE users 
+    SET 
+        last_login_at = NOW(),
+        last_ip = p_ip,
+        login_count = login_count + 1,
+        failed_login_attempts = 0,
+        locked_until = NULL,
+        last_activity_at = NOW()
+    WHERE id = p_user_id;
+    
+    INSERT INTO audit_log (table_name, record_id, action, user_id, ip_address)
+    VALUES ('users', p_user_id, 'LOGIN', p_user_id, p_ip);
+END //
+
+-- إنشاء طلب جديد
+CREATE PROCEDURE create_order(
+    IN p_user_id CHAR(36),
+    IN p_cart_id CHAR(36),
+    IN p_address_id CHAR(36),
+    IN p_coupon_code VARCHAR(50),
+    IN p_payment_method_id CHAR(36),
+    IN p_shipping_method_id CHAR(36),
+    IN p_notes TEXT,
+    OUT p_order_id CHAR(36),
+    OUT p_order_number VARCHAR(30)
+)
+BEGIN
+    DECLARE v_order_id CHAR(36);
+    DECLARE v_coupon_id CHAR(36) DEFAULT NULL;
+    DECLARE v_order_count INT DEFAULT 0;
+    DECLARE v_cart_items INT DEFAULT 0;
+    DECLARE v_discount DECIMAL(15,2) DEFAULT 0;
+    DECLARE v_subtotal DECIMAL(15,2) DEFAULT 0;
+    DECLARE v_shipping_cost DECIMAL(15,2) DEFAULT 0;
+    DECLARE v_tax DECIMAL(15,2) DEFAULT 0;
+    DECLARE v_grand_total DECIMAL(15,2) DEFAULT 0;
+    DECLARE v_tax_rate DECIMAL(5,2);
+    DECLARE v_zone_id CHAR(36);
+    DECLARE v_weight DECIMAL(10,2) DEFAULT 0;
+    DECLARE v_user_language VARCHAR(10);
+    DECLARE v_user_email VARCHAR(100);
+    DECLARE v_product_ids JSON;
+    DECLARE v_cart_has_items INT DEFAULT 0;
+    DECLARE v_expected_variant_count INT DEFAULT 0;
+    DECLARE v_expected_simple_count INT DEFAULT 0;
+    
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+    
+    START TRANSACTION;
+    
+    SELECT COUNT(*) INTO v_cart_has_items FROM cart_items WHERE cart_id = p_cart_id;
+    IF v_cart_has_items = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cart is empty';
+    END IF;
+    
+    IF p_user_id IS NOT NULL THEN
+        SELECT COUNT(*) INTO v_cart_items 
+        FROM carts 
+        WHERE id = p_cart_id AND user_id = p_user_id;
+        IF v_cart_items = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cart does not belong to user';
+        END IF;
+    END IF;
+    
+    SELECT language_code, email INTO v_user_language, v_user_email
+    FROM users WHERE id = p_user_id AND is_active = TRUE;
+    
+    SELECT COUNT(*) INTO v_order_count 
+    FROM addresses 
+    WHERE id = p_address_id AND user_id = p_user_id;
+    IF v_order_count = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Address does not belong to user';
+    END IF;
+    
+    SELECT COUNT(*) INTO v_order_count 
+    FROM payment_methods 
+    WHERE id = p_payment_method_id AND is_active = TRUE;
+    IF v_order_count = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid payment method';
+    END IF;
+    
+    SELECT COUNT(*) INTO v_order_count 
+    FROM shipping_methods 
+    WHERE id = p_shipping_method_id AND is_active = TRUE;
+    IF v_order_count = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid shipping method';
+    END IF;
+    
+    CALL generate_order_number('ORD-', p_order_number);
+    
+    SET v_order_id = UUID();
+    SET p_order_id = v_order_id;
+    
+    SELECT 
+        COALESCE(SUM(COALESCE(vc.price_adjust + p.price, p.price, 0) * ci.quantity), 0),
+        COALESCE(SUM(p.weight * ci.quantity), 0),
+        JSON_ARRAYAGG(ci.product_id)
+    INTO v_subtotal, v_weight, v_product_ids
+    FROM cart_items ci
+    INNER JOIN products p ON p.id = ci.product_id
+    LEFT JOIN variant_combinations vc ON vc.id = ci.combination_id
+    WHERE ci.cart_id = p_cart_id;
+    
+    SELECT COUNT(*) INTO v_expected_variant_count
+    FROM cart_items ci
+    WHERE ci.cart_id = p_cart_id AND ci.combination_id IS NOT NULL;
+    
+    SELECT COUNT(*) INTO v_expected_simple_count
+    FROM cart_items ci
+    WHERE ci.cart_id = p_cart_id AND ci.combination_id IS NULL;
+    
+    IF v_expected_variant_count > 0 THEN
+        SELECT COUNT(*) INTO v_order_count
+        FROM cart_items ci
+        INNER JOIN variant_combinations vc ON vc.id = ci.combination_id
+        WHERE ci.cart_id = p_cart_id
+          AND ci.combination_id IS NOT NULL
+          AND vc.quantity - vc.reserved >= ci.quantity
+        FOR UPDATE;
+        
+        IF v_order_count < v_expected_variant_count THEN
+            ROLLBACK;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Insufficient stock for one or more variants';
+        END IF;
+    END IF;
+    
+    IF v_expected_simple_count > 0 THEN
+        SELECT COUNT(*) INTO v_order_count
+        FROM cart_items ci
+        INNER JOIN products p ON p.id = ci.product_id
+        WHERE ci.cart_id = p_cart_id
+          AND ci.combination_id IS NULL
+          AND p.quantity - p.reserved >= ci.quantity
+        FOR UPDATE;
+        
+        IF v_order_count < v_expected_simple_count THEN
+            ROLLBACK;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Insufficient stock for one or more products';
+        END IF;
+    END IF;
+    
+    SELECT get_zone_id(a.state) INTO v_zone_id
+    FROM addresses a WHERE a.id = p_address_id;
+    
+    SET v_shipping_cost = calculate_shipping_cost(v_zone_id, p_shipping_method_id, v_weight, v_subtotal);
+    
+    IF p_coupon_code IS NOT NULL AND p_coupon_code != '' THEN
+        SET v_coupon_id = validate_and_reserve_coupon_safe(p_coupon_code, p_user_id, v_subtotal, v_product_ids);
+        IF v_coupon_id IS NOT NULL THEN
+            SET v_discount = calculate_coupon_discount(v_coupon_id, v_subtotal);
+        END IF;
+    END IF;
+    
+    SELECT tax_rate INTO v_tax_rate FROM store_settings WHERE id = 1;
+    SET v_tax = (v_subtotal - v_discount + v_shipping_cost) * v_tax_rate / 100;
+    SET v_grand_total = v_subtotal + v_shipping_cost + v_tax - v_discount;
+    
+    INSERT INTO orders (
+        id, user_id, order_number, coupon_id, language_code, status, 
+        customer_name, customer_phone, customer_email,
+        shipping_full_name, shipping_phone, shipping_state, shipping_city, shipping_address,
+        subtotal, shipping_cost, tax, discount, grand_total,
+        tax_rate_applied
+    )
+    SELECT 
+        v_order_id, p_user_id, p_order_number, v_coupon_id, v_user_language, 'pending', 
+        u.name, u.phone, v_user_email,
+        a.full_name, a.phone, a.state, a.city, a.address,
+        v_subtotal, v_shipping_cost, v_tax, v_discount, v_grand_total,
+        v_tax_rate
+    FROM users u
+    INNER JOIN addresses a ON a.id = p_address_id
+    WHERE u.id = p_user_id;
+    
+    INSERT INTO order_items (
+        order_id, product_id, combination_id, product_name, sku, price, quantity, total
+    )
+    SELECT 
+        v_order_id, 
+        ci.product_id, 
+        ci.combination_id,
+        COALESCE(pt.name, ''),
+        COALESCE(vc.sku, p.sku, ''),
+        COALESCE(vc.price_adjust + p.price, p.price, 0),
+        ci.quantity,
+        COALESCE(vc.price_adjust + p.price, p.price, 0) * ci.quantity
+    FROM cart_items ci
+    INNER JOIN products p ON p.id = ci.product_id
+    LEFT JOIN product_translations pt ON pt.product_id = p.id AND pt.language_code = v_user_language
+    LEFT JOIN variant_combinations vc ON vc.id = ci.combination_id
+    WHERE ci.cart_id = p_cart_id;
+    
+    IF v_coupon_id IS NOT NULL AND v_discount > 0 THEN
+        INSERT INTO coupon_usages (coupon_id, user_id, order_id, discount_amount)
+        VALUES (v_coupon_id, p_user_id, v_order_id, v_discount);
+    END IF;
+    
+    IF v_expected_variant_count > 0 THEN
+        UPDATE variant_combinations vc
+        INNER JOIN order_items oi ON oi.combination_id = vc.id
+        SET vc.reserved = vc.reserved + oi.quantity
+        WHERE oi.order_id = v_order_id
+          AND oi.combination_id IS NOT NULL
+          AND vc.quantity - vc.reserved >= oi.quantity;
+        
+        IF ROW_COUNT() < v_expected_variant_count THEN
+            ROLLBACK;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Failed to reserve stock for variants';
+        END IF;
+        
+        INSERT INTO inventory_movements (
+            product_id, combination_id,
+            quantity_delta, quantity_before, quantity_after,
+            reserved_delta, reserved_before, reserved_after,
+            movement_type, reference_type, reference_id
+        )
+        SELECT 
+            oi.product_id, 
+            oi.combination_id,
+            0, 
+            vc.quantity,
+            vc.quantity,
+            oi.quantity,
+            vc.reserved - oi.quantity,
+            vc.reserved,
+            'reservation', 
+            'order', 
+            v_order_id
+        FROM order_items oi
+        INNER JOIN variant_combinations vc ON vc.id = oi.combination_id
+        WHERE oi.order_id = v_order_id
+          AND oi.combination_id IS NOT NULL;
+    END IF;
+    
+    IF v_expected_simple_count > 0 THEN
+        UPDATE products p
+        INNER JOIN order_items oi ON oi.product_id = p.id
+        SET p.reserved = p.reserved + oi.quantity
+        WHERE oi.order_id = v_order_id
+          AND oi.combination_id IS NULL
+          AND p.quantity - p.reserved >= oi.quantity;
+        
+        IF ROW_COUNT() < v_expected_simple_count THEN
+            ROLLBACK;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Failed to reserve stock for products';
+        END IF;
+        
+        INSERT INTO inventory_movements (
+            product_id, combination_id,
+            quantity_delta, quantity_before, quantity_after,
+            reserved_delta, reserved_before, reserved_after,
+            movement_type, reference_type, reference_id
+        )
+        SELECT 
+            oi.product_id, 
+            NULL,
+            0, 
+            p.quantity,
+            p.quantity,
+            oi.quantity,
+            p.reserved - oi.quantity,
+            p.reserved,
+            'reservation', 
+            'order', 
+            v_order_id
+        FROM order_items oi
+        INNER JOIN products p ON p.id = oi.product_id
+        WHERE oi.order_id = v_order_id
+          AND oi.combination_id IS NULL;
+    END IF;
+    
+    INSERT INTO payments (id, order_id, payment_method_id, amount, status)
+    VALUES (UUID(), v_order_id, p_payment_method_id, v_grand_total, 'pending');
+    
+    INSERT INTO shipments (id, order_id, shipping_method_id, status, cost)
+    VALUES (UUID(), v_order_id, p_shipping_method_id, 'pending', v_shipping_cost);
+    
+    DELETE FROM cart_items WHERE cart_id = p_cart_id;
+    
+    INSERT INTO audit_log (table_name, record_id, action, user_id, new_values)
+    VALUES ('orders', v_order_id, 'INSERT', p_user_id, 
+            JSON_OBJECT('order_number', p_order_number, 'grand_total', v_grand_total));
+    
+    CALL update_store_stats();
+    
+    COMMIT;
+END //
+
+-- تأكيد الطلب
+CREATE PROCEDURE confirm_order(
+    IN p_order_id CHAR(36),
+    IN p_changed_by CHAR(36)
+)
+BEGIN
+    DECLARE v_order_status VARCHAR(20);
+    DECLARE v_expected_items INT DEFAULT 0;
+    DECLARE v_variant_items INT DEFAULT 0;
+    DECLARE v_simple_items INT DEFAULT 0;
+    
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+    
+    START TRANSACTION;
+    
+    SELECT status INTO v_order_status FROM orders WHERE id = p_order_id FOR UPDATE;
+    
+    IF v_order_status != 'pending' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order cannot be confirmed from current status';
+    END IF;
+    
+    SELECT COUNT(*) INTO v_expected_items FROM order_items WHERE order_id = p_order_id;
+    SELECT COUNT(*) INTO v_variant_items FROM order_items WHERE order_id = p_order_id AND combination_id IS NOT NULL;
+    SET v_simple_items = v_expected_items - v_variant_items;
+    
+    IF v_expected_items = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order has no items';
+    END IF;
+    
+    IF v_simple_items > 0 THEN
+        UPDATE products p
+        INNER JOIN order_items oi ON oi.product_id = p.id
+        SET 
+            p.quantity = p.quantity - oi.quantity,
+            p.reserved = p.reserved - oi.quantity
+        WHERE oi.order_id = p_order_id
+          AND oi.combination_id IS NULL
+          AND p.quantity >= oi.quantity
+          AND p.reserved >= oi.quantity;
+        
+        INSERT INTO inventory_movements (
+            product_id, combination_id, 
+            quantity_delta, quantity_before, quantity_after,
+            reserved_delta, reserved_before, reserved_after,
+            movement_type, reference_type, reference_id, created_by
+        )
+        SELECT 
+            p.id, NULL,
+            -oi.quantity, 
+            p.quantity + oi.quantity, 
+            p.quantity,
+            -oi.quantity,
+            p.reserved + oi.quantity,
+            p.reserved,
+            'sale', 'order', p_order_id, p_changed_by
+        FROM order_items oi
+        INNER JOIN products p ON p.id = oi.product_id
+        WHERE oi.order_id = p_order_id AND oi.combination_id IS NULL;
+    END IF;
+    
+    IF v_variant_items > 0 THEN
+        UPDATE variant_combinations vc
+        INNER JOIN order_items oi ON oi.combination_id = vc.id
+        SET 
+            vc.quantity = vc.quantity - oi.quantity,
+            vc.reserved = vc.reserved - oi.quantity
+        WHERE oi.order_id = p_order_id
+          AND oi.combination_id IS NOT NULL
+          AND vc.quantity >= oi.quantity
+          AND vc.reserved >= oi.quantity;
+        
+        INSERT INTO inventory_movements (
+            product_id, combination_id, 
+            quantity_delta, quantity_before, quantity_after,
+            reserved_delta, reserved_before, reserved_after,
+            movement_type, reference_type, reference_id, created_by
+        )
+        SELECT 
+            oi.product_id, oi.combination_id,
+            -oi.quantity, 
+            vc.quantity + oi.quantity, 
+            vc.quantity,
+            -oi.quantity,
+            vc.reserved + oi.quantity,
+            vc.reserved,
+            'sale', 'order', p_order_id, p_changed_by
+        FROM order_items oi
+        INNER JOIN variant_combinations vc ON vc.id = oi.combination_id
+        WHERE oi.order_id = p_order_id AND oi.combination_id IS NOT NULL;
+    END IF;
+    
+    UPDATE products p
+    SET p.total_sold = p.total_sold + (
+        SELECT SUM(oi.quantity)
+        FROM order_items oi
+        WHERE oi.order_id = p_order_id AND oi.product_id = p.id
+    )
+    WHERE p.id IN (SELECT DISTINCT product_id FROM order_items WHERE order_id = p_order_id);
+    
+    UPDATE orders SET status = 'confirmed', confirmed_at = NOW() WHERE id = p_order_id;
+    
+    SET @order_changed_by = p_changed_by;
+    INSERT INTO order_status_history (order_id, status_from, status_to, changed_by)
+    VALUES (p_order_id, 'pending', 'confirmed', p_changed_by);
+    
+    INSERT INTO audit_log (table_name, record_id, action, user_id, new_values)
+    VALUES ('orders', p_order_id, 'UPDATE', p_changed_by, JSON_OBJECT('status', 'confirmed'));
+    
+    CALL update_store_stats();
+    
+    COMMIT;
+END //
+
+-- إلغاء الطلب
+CREATE PROCEDURE cancel_order(
+    IN p_order_id CHAR(36),
+    IN p_changed_by CHAR(36)
+)
+BEGIN
+    DECLARE v_order_status VARCHAR(20);
+    DECLARE v_is_confirmed BOOLEAN DEFAULT FALSE;
+    
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+    
+    START TRANSACTION;
+    
+    SELECT status INTO v_order_status FROM orders WHERE id = p_order_id FOR UPDATE;
+    
+    IF v_order_status NOT IN ('pending', 'confirmed') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order cannot be cancelled from current status';
+    END IF;
+    
+    SET v_is_confirmed = (v_order_status = 'confirmed');
+    
+    IF v_is_confirmed THEN
+        UPDATE products p
+        INNER JOIN order_items oi ON oi.product_id = p.id
+        SET 
+            p.quantity = p.quantity + oi.quantity,
+            p.reserved = p.reserved - oi.quantity
+        WHERE oi.order_id = p_order_id AND oi.combination_id IS NULL;
+        
+        UPDATE variant_combinations vc
+        INNER JOIN order_items oi ON oi.combination_id = vc.id
+        SET 
+            vc.quantity = vc.quantity + oi.quantity,
+            vc.reserved = vc.reserved - oi.quantity
+        WHERE oi.order_id = p_order_id AND oi.combination_id IS NOT NULL;
+        
+        INSERT INTO inventory_movements (
+            product_id, combination_id, 
+            quantity_delta, quantity_before, quantity_after,
+            reserved_delta, reserved_before, reserved_after,
+            movement_type, reference_type, reference_id, created_by
+        )
+        SELECT 
+            oi.product_id, oi.combination_id,
+            oi.quantity, 
+            CASE 
+                WHEN oi.combination_id IS NULL 
+                THEN (SELECT quantity FROM products WHERE id = oi.product_id) - oi.quantity
+                ELSE (SELECT quantity FROM variant_combinations WHERE id = oi.combination_id) - oi.quantity
+            END,
+            CASE 
+                WHEN oi.combination_id IS NULL 
+                THEN (SELECT quantity FROM products WHERE id = oi.product_id)
+                ELSE (SELECT quantity FROM variant_combinations WHERE id = oi.combination_id)
+            END,
+            -oi.quantity,
+            CASE 
+                WHEN oi.combination_id IS NULL 
+                THEN (SELECT reserved FROM products WHERE id = oi.product_id) + oi.quantity
+                ELSE (SELECT reserved FROM variant_combinations WHERE id = oi.combination_id) + oi.quantity
+            END,
+            CASE 
+                WHEN oi.combination_id IS NULL 
+                THEN (SELECT reserved FROM products WHERE id = oi.product_id)
+                ELSE (SELECT reserved FROM variant_combinations WHERE id = oi.combination_id)
+            END,
+            'restock', 'order_cancellation', p_order_id, p_changed_by
+        FROM order_items oi
+        WHERE oi.order_id = p_order_id;
+        
+        UPDATE products p
+        SET p.total_sold = p.total_sold - (
+            SELECT SUM(oi.quantity)
+            FROM order_items oi
+            WHERE oi.order_id = p_order_id AND oi.product_id = p.id
+        )
+        WHERE p.id IN (SELECT DISTINCT product_id FROM order_items WHERE order_id = p_order_id);
+    END IF;
+    
+    UPDATE orders SET status = 'cancelled', cancelled_at = NOW() WHERE id = p_order_id;
+    
+    SET @order_changed_by = p_changed_by;
+    INSERT INTO order_status_history (order_id, status_from, status_to, changed_by)
+    VALUES (p_order_id, v_order_status, 'cancelled', p_changed_by);
+    
+    INSERT INTO audit_log (table_name, record_id, action, user_id, new_values)
+    VALUES ('orders', p_order_id, 'UPDATE', p_changed_by, JSON_OBJECT('status', 'cancelled'));
+    
+    CALL update_store_stats();
+    
+    COMMIT;
+END //
+
+-- إعادة حساب المبيعات
+CREATE PROCEDURE recalc_total_sold(IN p_product_id CHAR(36))
+BEGIN
+    DECLARE v_total_sold INT;
+    SELECT COALESCE(SUM(oi.quantity), 0) INTO v_total_sold
+    FROM order_items oi
+    INNER JOIN orders o ON o.id = oi.order_id
+    WHERE oi.product_id = p_product_id
+      AND o.status IN ('confirmed', 'processing', 'shipped', 'delivered');
+    UPDATE products SET total_sold = v_total_sold WHERE id = p_product_id;
+END //
+
+-- إعادة حساب التقييم
+CREATE PROCEDURE recalc_product_rating(IN p_product_id CHAR(36))
+BEGIN
+    UPDATE products p
+    SET 
+        rating_avg = COALESCE((SELECT AVG(r.rating) FROM reviews r WHERE r.product_id = p_product_id AND r.is_approved = TRUE), 0),
+        rating_count = COALESCE((SELECT COUNT(*) FROM reviews r WHERE r.product_id = p_product_id AND r.is_approved = TRUE), 0)
+    WHERE p.id = p_product_id;
+END //
+
+-- تنظيف السلات المنتهية
+CREATE PROCEDURE cleanup_expired_carts()
+BEGIN
+    DELETE FROM carts WHERE expires_at IS NOT NULL AND expires_at < NOW();
+END //
+
+-- تنظيف الجلسات المنتهية
+CREATE PROCEDURE cleanup_expired_sessions()
+BEGIN
+    DELETE FROM user_sessions WHERE expires_at < NOW();
+END //
+
+-- تنظيف رموز CSRF المنتهية
+CREATE PROCEDURE cleanup_expired_csrf()
+BEGIN
+    DELETE FROM csrf_tokens WHERE expires_at < NOW();
+END //
+
+-- إنشاء مستخدم الأدمن
+CREATE PROCEDURE create_admin_user(
+    IN p_email VARCHAR(100),
+    IN p_password_hash VARCHAR(255),
+    IN p_name VARCHAR(100),
+    IN p_phone VARCHAR(20)
+)
+BEGIN
+    DECLARE v_exists INT;
+    
+    SELECT COUNT(*) INTO v_exists FROM users WHERE email = p_email;
+    
+    IF v_exists = 0 THEN
+        INSERT INTO users (id, name, email, password_hash, phone, language_code) 
+        VALUES (UUID(), p_name, p_email, p_password_hash, p_phone, 'ar');
+        
+        INSERT INTO user_roles (user_id, role_id)
+        SELECT u.id, r.id FROM users u, roles r
+        WHERE u.email = p_email AND r.name = 'admin';
+    END IF;
+END //
+
+-- اختبار التزامن
+CREATE PROCEDURE test_concurrent_order(
+    IN p_product_id CHAR(36),
+    IN p_quantity INT,
+    IN p_user_id1 CHAR(36),
+    IN p_user_id2 CHAR(36)
+)
+BEGIN
+    DECLARE v_stock_before INT;
+    DECLARE v_stock_after INT;
+    
+    SELECT quantity INTO v_stock_before FROM products WHERE id = p_product_id;
+    
+    BEGIN
+        DECLARE EXIT HANDLER FOR SQLEXCEPTION
+        BEGIN
+            INSERT INTO audit_log (table_name, record_id, action, user_id, new_values)
+            VALUES ('test', UUID(), 'CONCURRENT_TEST', p_user_id1, 
+                    JSON_OBJECT('result', 'failed'));
+        END;
+    END;
+    
+    BEGIN
+        DECLARE EXIT HANDLER FOR SQLEXCEPTION
+        BEGIN
+            INSERT INTO audit_log (table_name, record_id, action, user_id, new_values)
+            VALUES ('test', UUID(), 'CONCURRENT_TEST', p_user_id2, 
+                    JSON_OBJECT('result', 'failed'));
+        END;
+    END;
+    
+    SELECT quantity INTO v_stock_after FROM products WHERE id = p_product_id;
+    
+    INSERT INTO audit_log (table_name, record_id, action, user_id, new_values)
+    VALUES ('test', UUID(), 'CONCURRENT_TEST_RESULT', NULL,
+            JSON_OBJECT(
+                'product_id', p_product_id,
+                'stock_before', v_stock_before,
+                'stock_after', v_stock_after,
+                'expected_after', GREATEST(0, v_stock_before - (p_quantity * 2))
+            ));
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- عرض الصلاحيات
+-- ============================================================
+CREATE OR REPLACE VIEW v_role_permissions AS
+SELECT 
+    r.name AS role_name,
+    p.resource,
+    p.action,
+    p.name AS permission_name
+FROM roles r
+INNER JOIN role_permissions rp ON rp.role_id = r.id
+INNER JOIN permissions p ON p.id = rp.permission_id
+ORDER BY r.name, p.resource, p.action;
+
+-- ============================================================
+-- البيانات الافتراضية
+-- ============================================================
+
+INSERT INTO store_settings (
+    id, store_phone, store_email, store_address, store_state, store_city,
+    store_country, store_logo, primary_color, secondary_color, accent_color,
+    default_currency_code, default_currency_symbol, tax_rate, order_prefix,
+    default_language_code, cart_expiry_days
+) VALUES (
+    1, '0555123456', 'info@my-store.dz', 'حي الأندلس، شارع 20 أوت',
+    'الجزائر العاصمة', 'الجزائر', 'Algeria', '/uploads/logo.png',
+    '#4F46E5', '#7C3AED', '#EC4899', 'DZD', 'دج', 14.00, 'ORD-',
+    'ar', 7
+);
+
+INSERT INTO store_translations (store_id, language_code, store_name, store_description, meta_title, meta_description) VALUES
+(1, 'ar', 'متجري للتجارة الإلكترونية', 'أفضل متجر إلكتروني في الجزائر', 'متجري - تسوق أونلاين', 'تسوق أفضل المنتجات في الجزائر'),
+(1, 'en', 'My Store E-Commerce', 'The best e-commerce store in Algeria', 'My Store - Online Shopping', 'Shop the best products in Algeria'),
+(1, 'fr', 'Mon Magasin E-Commerce', 'Le meilleur magasin de commerce électronique en Algérie', 'Mon Magasin - Shopping en ligne', 'Achetez les meilleurs produits en Algérie');
+
+INSERT INTO payment_methods (id, method_key, is_active, sort_order) VALUES
+(UUID(), 'cod', TRUE, 1),
+(UUID(), 'bank_transfer', FALSE, 2),
+(UUID(), 'wallet', FALSE, 3),
+(UUID(), 'online', FALSE, 4);
+
+INSERT INTO payment_method_translations (payment_method_id, language_code, name, description)
+SELECT pm.id, 'ar', 
+    CASE pm.method_key
+        WHEN 'cod' THEN 'الدفع عند الاستلام'
+        WHEN 'bank_transfer' THEN 'تحويل بنكي'
+        WHEN 'wallet' THEN 'محفظة إلكترونية'
+        WHEN 'online' THEN 'دفع إلكتروني'
+    END,
+    CASE pm.method_key
+        WHEN 'cod' THEN 'الدفع نقداً عند استلام الطلب'
+        WHEN 'bank_transfer' THEN 'تحويل عبر البنك'
+        WHEN 'wallet' THEN 'دفع عبر المحفظة الإلكترونية'
+        WHEN 'online' THEN 'دفع عبر الإنترنت'
+    END
+FROM payment_methods pm;
+
+CALL create_admin_user(
+    'admin@my-store.dz',
+    '$2y$10$h5QjZ5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5Z5',
+    'مدير الموقع',
+    '0555123456'
+);
+
+INSERT INTO categories (id, slug, sort_order) VALUES
+(UUID(), 'electronics', 1),
+(UUID(), 'clothing', 2),
+(UUID(), 'home-kitchen', 3),
+(UUID(), 'books', 4),
+(UUID(), 'beauty-care', 5);
+
+INSERT INTO category_translations (category_id, language_code, name, description)
+SELECT id, 'ar', 
+    CASE slug
+        WHEN 'electronics' THEN 'الإلكترونيات'
+        WHEN 'clothing' THEN 'الملابس'
+        WHEN 'home-kitchen' THEN 'المنزل والمطبخ'
+        WHEN 'books' THEN 'الكتب'
+        WHEN 'beauty-care' THEN 'الجمال والعناية'
+    END,
+    CASE slug
+        WHEN 'electronics' THEN 'جميع الأجهزة الإلكترونية والهواتف والكمبيوتر'
+        WHEN 'clothing' THEN 'ملابس رجالية ونسائية وأطفال'
+        WHEN 'home-kitchen' THEN 'مستلزمات المنزل والمطبخ'
+        WHEN 'books' THEN 'كتب عربية وأجنبية في جميع المجالات'
+        WHEN 'beauty-care' THEN 'منتجات العناية الشخصية والتجميل'
+    END
+FROM categories;
+
+INSERT INTO products (id, brand_id, slug, sku, price, compare_price, has_variants, quantity, reserved, min_order_quantity)
+VALUES (
+    UUID(), NULL, 'smartphone-pro-max', 'PHONE-PRO-001',
+    49999.00, 59999.00, TRUE, 100, 0, 1
+);
+
+INSERT INTO product_translations (product_id, language_code, name, summary, description)
+SELECT id, 'ar', 'هاتف ذكي برو ماكس', 'هاتف ذكي متطور بشاشة OLED', 'هاتف ذكي متطور بشاشة OLED وكاميرا 108 ميجابيكسل'
+FROM products WHERE slug = 'smartphone-pro-max';
+
+INSERT INTO product_translations (product_id, language_code, name, summary, description)
+SELECT id, 'en', 'Smartphone Pro Max', 'Advanced smartphone with OLED display', 'Advanced smartphone with OLED display, 108MP camera'
+FROM products WHERE slug = 'smartphone-pro-max';
+
+INSERT INTO product_translations (product_id, language_code, name, summary, description)
+SELECT id, 'fr', 'Smartphone Pro Max', 'Smartphone avancé avec écran OLED', 'Smartphone avancé avec écran OLED, appareil photo 108MP'
+FROM products WHERE slug = 'smartphone-pro-max';
+
+INSERT INTO product_images (id, product_id, url, is_main)
+SELECT UUID(), id, 'https://picsum.photos/800/800?random=1', TRUE
+FROM products WHERE slug = 'smartphone-pro-max';
+
+INSERT INTO products (id, brand_id, slug, sku, price, compare_price, has_variants, quantity, reserved, min_order_quantity)
+VALUES (
+    UUID(), NULL, 'simple-product', 'SIMPLE-001',
+    999.00, 1299.00, FALSE, 50, 0, 1
+);
+
+INSERT INTO product_translations (product_id, language_code, name, summary, description)
+SELECT id, 'ar', 'منتج بسيط', 'منتج تجريبي بسيط', 'هذا منتج بسيط للتجربة'
+FROM products WHERE slug = 'simple-product';
+
+INSERT INTO variant_combinations (id, product_id, sku, quantity, reserved, reorder_level, min_order_quantity)
+SELECT UUID(), id, CONCAT('VAR-', SUBSTRING(id, 1, 8)), 50, 0, 10, 1
+FROM products WHERE slug = 'smartphone-pro-max';
+
+INSERT INTO pages (id, slug, is_active, show_in_footer, show_in_header, sort_order) VALUES
+(UUID(), 'about', TRUE, TRUE, TRUE, 1),
+(UUID(), 'terms', TRUE, TRUE, FALSE, 2),
+(UUID(), 'privacy', TRUE, TRUE, FALSE, 3),
+(UUID(), 'contact', TRUE, TRUE, TRUE, 4);
+
+INSERT INTO page_translations (page_id, language_code, title, content)
+SELECT p.id, 'ar', 
+    CASE p.slug
+        WHEN 'about' THEN 'من نحن'
+        WHEN 'terms' THEN 'الشروط والأحكام'
+        WHEN 'privacy' THEN 'سياسة الخصوصية'
+        WHEN 'contact' THEN 'اتصل بنا'
+    END,
+    CONCAT('<h1>', 
+    CASE p.slug
+        WHEN 'about' THEN 'مرحباً بكم في متجري'
+        WHEN 'terms' THEN 'شروط استخدام الموقع'
+        WHEN 'privacy' THEN 'سياسة الخصوصية'
+        WHEN 'contact' THEN 'تواصل معنا'
+    END,
+    '</h1><p>هذه صفحة ', 
+    CASE p.slug
+        WHEN 'about' THEN 'تعريفية عن المتجر'
+        WHEN 'terms' THEN 'للاطلاع على الشروط والأحكام'
+        WHEN 'privacy' THEN 'لقراءة سياسة الخصوصية'
+        WHEN 'contact' THEN 'للتواصل مع فريق الدعم'
+    END,
+    '</p>')
+FROM pages p;
+
+INSERT INTO store_stats (id, total_orders, total_revenue, total_products, total_customers, last_calculated_at)
+VALUES (1, 0, 0, 2, 1, NOW());
+
+INSERT INTO return_reason_translations (reason_key, language_code, name) VALUES
+('defective', 'ar', 'المنتج معيب'),
+('defective', 'en', 'Defective Product'),
+('defective', 'fr', 'Produit défectueux'),
+('wrong_item', 'ar', 'منتج خاطئ'),
+('wrong_item', 'en', 'Wrong Item'),
+('wrong_item', 'fr', 'Mauvais article'),
+('size_issue', 'ar', 'مشكلة في المقاس'),
+('size_issue', 'en', 'Size Issue'),
+('size_issue', 'fr', 'Problème de taille'),
+('changed_mind', 'ar', 'تغيير الرأي'),
+('changed_mind', 'en', 'Changed Mind'),
+('changed_mind', 'fr', 'Changement d\'avis'),
+('damaged', 'ar', 'تالف أثناء الشحن'),
+('damaged', 'en', 'Damaged during shipping'),
+('damaged', 'fr', 'Endommagé pendant le transport'),
+('other', 'ar', 'أخرى'),
+('other', 'en', 'Other'),
+('other', 'fr', 'Autre');
+
+INSERT INTO faqs (id, sort_order, is_active) VALUES
+(UUID(), 1, TRUE),
+(UUID(), 2, TRUE),
+(UUID(), 3, TRUE);
+
+INSERT INTO faq_translations (faq_id, language_code, question, answer)
+SELECT f.id, 'ar', 
+    CASE f.sort_order
+        WHEN 1 THEN 'ما هي طرق الدفع المتاحة؟'
+        WHEN 2 THEN 'كم تستغرق عملية الشحن؟'
+        WHEN 3 THEN 'هل يمكنني إرجاع المنتج؟'
+    END,
+    CASE f.sort_order
+        WHEN 1 THEN 'نقبل الدفع عند الاستلام والتحويل البنكي'
+        WHEN 2 THEN 'تستغرق 3-7 أيام عمل حسب المنطقة'
+        WHEN 3 THEN 'نعم، يمكنك الإرجاع خلال 14 يوماً'
+    END
+FROM faqs f;
+
+INSERT INTO subscribers (email, name) VALUES ('test@example.com', 'مستخدم تجريبي');
+
+INSERT INTO store_social_links (id, platform, url, sort_order) VALUES
+(UUID(), 'facebook', 'https://facebook.com/mystore', 1),
+(UUID(), 'instagram', 'https://instagram.com/mystore', 2),
+(UUID(), 'whatsapp', 'https://wa.me/213555123456', 3);
+
+-- ============================================================
+-- العروض (Views) التحليلية
+-- ============================================================
+
+CREATE OR REPLACE VIEW v_product_stats AS
+SELECT 
+    p.id,
+    p.slug,
+    p.price,
+    p.quantity,
+    p.reserved,
+    (p.quantity - p.reserved) AS available_quantity,
+    p.total_sold,
+    p.rating_avg,
+    p.rating_count,
+    p.view_count,
+    p.is_active,
+    p.min_order_quantity,
+    p.max_order_quantity,
+    COALESCE(pt.name, '') AS name,
+    COALESCE(pt.summary, '') AS summary
+FROM products p
+LEFT JOIN product_translations pt ON pt.product_id = p.id AND pt.language_code = (SELECT code FROM languages WHERE is_default = TRUE);
+
+CREATE OR REPLACE VIEW v_low_stock AS
+SELECT 
+    p.id,
+    p.slug,
+    p.sku,
+    p.quantity,
+    p.reserved,
+    (p.quantity - p.reserved) AS available,
+    COALESCE(pt.name, '') AS name,
+    (SELECT ss.low_stock_threshold FROM store_settings ss WHERE ss.id = 1) AS threshold,
+    'product' AS type
+FROM products p
+LEFT JOIN product_translations pt ON pt.product_id = p.id AND pt.language_code = (SELECT code FROM languages WHERE is_default = TRUE)
+WHERE (p.quantity - p.reserved) <= (SELECT low_stock_threshold FROM store_settings WHERE id = 1)
+  AND p.is_active = TRUE
+UNION ALL
+SELECT 
+    p.id,
+    p.slug,
+    vc.sku,
+    vc.quantity,
+    vc.reserved,
+    (vc.quantity - vc.reserved) AS available,
+    CONCAT(COALESCE(pt.name, ''), ' (', GROUP_CONCAT(vot.value SEPARATOR ' - '), ')') AS name,
+    (SELECT ss.low_stock_threshold FROM store_settings ss WHERE ss.id = 1) AS threshold,
+    'combination' AS type
+FROM variant_combinations vc
+INNER JOIN products p ON p.id = vc.product_id
+LEFT JOIN product_translations pt ON pt.product_id = p.id AND pt.language_code = (SELECT code FROM languages WHERE is_default = TRUE)
+LEFT JOIN combination_options co ON co.combination_id = vc.id
+LEFT JOIN variant_options vo ON vo.id = co.option_id
+LEFT JOIN variant_option_translations vot ON vot.option_id = vo.id AND vot.language_code = (SELECT code FROM languages WHERE is_default = TRUE)
+WHERE (vc.quantity - vc.reserved) <= (SELECT low_stock_threshold FROM store_settings WHERE id = 1)
+  AND vc.is_active = TRUE
+GROUP BY vc.id;
+
+-- ============================================================
+-- التنظيف الأولي
+-- ============================================================
+
+CALL cleanup_expired_carts();
+CALL cleanup_expired_sessions();
+CALL cleanup_expired_csrf();
+CALL update_store_stats();
+
+-- ============================================================
+-- نهاية السكربت
+-- ============================================================
